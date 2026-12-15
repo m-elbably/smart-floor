@@ -4,6 +4,8 @@ import { actions, kbds } from '@/editor/shortcuts'
 
 const groups = ['Tools', 'Edit', 'View', 'Floors'] as const
 const extra = [
+  { label:'Focus assistant',keys:['⌘ / Ctrl','L'] },
+  { label:'Toggle projects',keys:['⌘ / Ctrl','B'] },
   { label: 'Pan', keys: ['Middle drag', 'Space + drag', 'Arrows'] },
   { label: 'Zoom to cursor', keys: ['Wheel'] },
   { label: 'Orbit (3D)', keys: ['Left drag'] },

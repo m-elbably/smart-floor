@@ -161,13 +161,13 @@ export function createViewport(el: HTMLElement, onPointer: PointerHandler) {
   }
 
   /** Frame the active floor's contents (or the origin when empty), keeping the current 2D/3D view. */
-  function fit() {
+  function fit(points?:Vec2[]) {
     if (walking()) return
     finishTween()
-    const box = new THREE.Box3().setFromObject(floorGroup(floorState.activeId))
+    const box = points?.length ? new THREE.Box3().setFromPoints(points.map(p=>toWorld(p,s.elevation))) : new THREE.Box3().setFromObject(floorGroup(floorState.activeId))
     const size = box.isEmpty() ? new THREE.Vector3(10, 0, 10) : box.getSize(new THREE.Vector3())
     const c = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3())
-    const fitPpm = THREE.MathUtils.clamp(0.8 * Math.min(s.w / Math.max(size.x, 1), s.h / Math.max(size.z, 1)), PPM.min, PPM.max)
+    const fitPpm = THREE.MathUtils.clamp((points?.length ? (s.view==="3d"?0.52:0.7) : 0.8) * Math.min(s.w / Math.max(size.x, 1), s.h / Math.max(size.z, 1)), PPM.min, PPM.max)
     if (s.view === '2d') {
       s.center = [c.x, -c.z]
       s.ppm = fitPpm

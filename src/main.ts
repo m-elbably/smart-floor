@@ -6,7 +6,7 @@ import lucide from '@iconify-json/lucide/icons.json'
 import App from './App.vue'
 import { initNeutralino, onWindowClose } from './neu'
 import { save } from './db/sqlite'
-import { captureThumbnail } from './editor/store'
+import { captureThumbnail, store } from './editor/store'
 
 // Bundle the icon set so Nuxt UI never fetches icons from the network [NFR-03].
 // ponytail: whole Lucide set (~600 KB JSON); subset it if bundle size ever matters.
@@ -15,6 +15,7 @@ addCollection(lucide)
 initNeutralino()
 // Before exit: refresh the open project's thumbnail [FR-04], then flush the autosave [FR-123].
 onWindowClose(async () => {
+  if (store.recovery) throw Error('Recover the database before closing.')
   try {
     captureThumbnail()
   } catch (e) {

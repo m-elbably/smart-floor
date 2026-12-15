@@ -53,26 +53,51 @@ export function isConvex(poly: Vec2[]) {
 
 export const ensureCCW = (poly: Vec2[]): Vec2[] => (signedArea(poly) < 0 ? [...poly].reverse() : poly)
 
-function segsIntersect(p1: Vec2, p2: Vec2, p3: Vec2, p4: Vec2) {
-  const d1 = cross(sub(p4, p3), sub(p1, p3))
-  const d2 = cross(sub(p4, p3), sub(p2, p3))
-  const d3 = cross(sub(p2, p1), sub(p3, p1))
-  const d4 = cross(sub(p2, p1), sub(p4, p1))
-  return d1 * d2 < 0 && d3 * d4 < 0
+// Include the opposite endpoints: a sum near zero can lose precision at the
+// scale of its operands. Reject uncertain comparisons before noise reaches 0.1 nm.
+export function tolerance(...shapes: Vec2[][]): Vec2 {
+  const scale: Vec2 = [1, 1]
+  for (const shape of shapes) {
+    if (shape.length < 3) throw new Error('Incomplete room geometry.')
+    for (const [x, y] of shape) {
+      scale[0] = Math.max(scale[0], Math.abs(x))
+      scale[1] = Math.max(scale[1], Math.abs(y))
+    }
+  }
+  const noise = scale.map(v => 4 * Number.EPSILON * v)
+  if (!noise.every(n => n < 1e-10)) throw new Error('Coordinates exceed reliable room precision.')
+  return [noise[0], noise[1]]
 }
 
-/** No self-intersections, no zero-length edges, non-zero area. O(n²), fine for rooms (< 50 vertices). */
+// Cross product in square metres. Scale each coordinate's error by
+// the opposite edge component rather than using the wall snap distance.
+function side(a: Vec2, b: Vec2, p: Vec2, noise: Vec2) {
+  const d = sub(b, a)
+  const value = cross(d, sub(p, a))
+  return Math.abs(value) <= Math.abs(d[0])*noise[1] + Math.abs(d[1])*noise[0] ? 0 : Math.sign(value)
+}
+
+function segsIntersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2, noise: Vec2 = [0,0]) {
+  return side(a,b,c,noise) * side(a,b,d,noise) < 0 && side(c,d,a,noise) * side(c,d,b,noise) < 0
+}
+
+/** Neighbours may meet at their endpoint. No other edge may contain a vertex. */
 export function isSimple(poly: Vec2[]) {
-  const n = poly.length
-  if (n < 3 || area(poly) < 1e-6) return false
+  if (poly.length < 3 || poly.some(p => !Array.isArray(p) || p.length !== 2 ||
+      !p.every(v => Number.isFinite(v) && Math.abs(Math.fround(v) - v) <= EPS))) return false
+  let noise: Vec2
+  try { noise = tolerance(poly) } catch { return false }
+  if (area(poly) < 1e-6) return false
   const es = edges(poly)
-  if (es.some(([a, b]) => dist(a, b) < EPS)) return false
-  for (let i = 0; i < n; i++)
-    for (let j = i + 1; j < n; j++) {
-      if (j === i + 1 || (i === 0 && j === n - 1)) continue // neighbours share a vertex
-      if (segsIntersect(es[i][0], es[i][1], es[j][0], es[j][1])) return false
+  for (const [a, b] of es) {
+    if (dist(a, b) < EPS) return false
+    for (const [c, d] of es) {
+      if (segsIntersect(a, b, c, d, noise)) return false
+      if (c !== a && c !== b && !side(a,b,c,noise) && noise.every((n, i) =>
+        c[i] >= Math.min(a[i],b[i]) - n && c[i] <= Math.max(a[i],b[i]) + n)) return false
     }
-  return true
+  }
+  return new Set(poly).size === poly.length
 }
 
 export function pointInPolygon(p: Vec2, poly: Vec2[]) {
@@ -235,4 +260,49 @@ export function wallSegments(L: number, openings: OpeningSpan[]): WallPart[] {
   }
   if (L - cursor > EPS) parts.push({ from: cursor, to: L })
   return parts
+}
+
+export function outlineError(poly:Vec2[]){
+  if(poly.length<3)return 'An outline needs at least 3 corners'
+  if(!isSimple(poly))return 'The outline crosses itself'
+}
+
+/** Conservative footprint containment, including concave walls between the corners. */
+export function insideOutline(shape:Vec2[],poly:Vec2[]){
+  const border=edges(poly)
+  const boundary=(p:Vec2,segments:[Vec2,Vec2][])=>segments.some(([a,b])=>segDistance(p,a,b)<1e-9)
+  return shape.every(p=>pointInPolygon(p,poly)||boundary(p,border)) &&
+    edges(shape).every(([a,b])=>{
+      if(border.some(([c,d])=>segsIntersect(a,b,c,d))) return false
+      const cuts=[0,1,...poly.filter(v=>segDistance(v,a,b)<1e-9).map(v=>projectOnSegment(v,a,b).t)].sort((x,y)=>x-y)
+      return cuts.slice(1).every((t,i)=>{
+        const mid=lerp(a,b,(t+cuts[i])/2)
+        return pointInPolygon(mid,poly)||boundary(mid,border)
+      })
+    })
+}
+
+// Positive-area intersection of simple polygons. Proper edge crossings overlap.
+// Otherwise vertex heights partition the remaining interior into linear strips.
+export function interiorsOverlap(a:Vec2[],b:Vec2[]){
+  const noise = tolerance(a,b)
+  const left=edges(a),right=edges(b)
+  if(left.some(([p,q])=>right.some(([r,s])=>segsIntersect(p,q,r,s,noise))))return true
+  const ys=[...new Set([...a,...b].map(p=>p[1]))].sort((a,b)=>a-b)
+  function spans(es:[Vec2,Vec2][],y:number){
+    return es.filter(([p,q]) => (p[1] > y) !== (q[1] > y)).map(([p,q]) => {
+      const slope = (q[0] - p[0]) / (q[1] - p[1])
+      return { x: p[0] + slope * (y - p[1]), error: noise[0] + Math.abs(slope) * noise[1] }
+    }).sort((a,b) => a.x - b.x)
+  }
+  for (let i = 1; i < ys.length; i++) {
+    if (ys[i] - ys[i-1] <= noise[1]) continue
+    const y = (ys[i-1] + ys[i])/2, x = spans(left,y), z = spans(right,y)
+    for (let j = 0; j < x.length; j += 2) for (let k = 0; k < z.length; k += 2) {
+      const lo = x[j].x > z[k].x ? x[j] : z[k]
+      const hi = x[j+1].x < z[k+1].x ? x[j+1] : z[k+1]
+      if (hi.x - lo.x > Math.max(lo.error, hi.error)) return true
+    }
+  }
+  return false
 }

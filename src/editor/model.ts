@@ -214,3 +214,31 @@ export function wallDimensions(data: ProjectData, floorId: string, s: { wallInte
   }
   return out
 }
+
+export function checkOpening(data:ProjectData,floorId:string,walls:WallView[],host:OpeningHost,along:number,width:number,L:number,ignoreId?:string) {
+  const fit = fitAlong(along, width, L)
+  if (fit === null) return { host, along, valid: false, why: 'Wall too short' }
+  const me = openingOnWall(data, { host, along: fit }, walls)
+  const clash = data.openings.some(o => {
+    if (o.id === ignoreId || o.floorId !== floorId) return false
+    const on = openingOnWall(data, o, walls)
+    return on && me && on.wall.key === me.wall.key && Math.abs(on.center - me.center) < (o.width + width) / 2 + OPENING_MARGIN
+  })
+  return { host, along: fit, valid: !clash, why: clash ? 'Overlaps another opening' : undefined }
+}
+
+/** Shared by drawing, Inspector, paste, transfer and detached previews. */
+export function assertOpeningFits(d: ProjectData, o: Opening, settings: Parameters<typeof floorWalls>[2]) {
+  const target = 'roomId' in o.host ? o.host.roomId : o.host.wallId
+  const owner = ('roomId' in o.host ? d.rooms : d.walls).find(row => row.id === target)
+  if (!owner || owner.floorId !== o.floorId || owner.kind === 'outdoor' || owner.kind === 'fence' ||
+      ![o.width, o.height, o.sill, o.along].every(Number.isFinite) ||
+      o.width < .3 || o.width > 6 || o.height < .3 || o.height > 4 || o.sill < 0 || o.sill > 3 ||
+      (o.kind === 'door' && o.sill !== 0)) throw Error('Check the opening host and dimensions.')
+  const host = hostLine(d, o.host)
+  const walls = floorWalls(d, o.floorId, settings)
+  const on = openingOnWall(d, o, walls)
+  if (!host || !on || o.height + o.sill > Math.min(on.wall.height, d.floors.find(f => f.id === o.floorId)!.height)) throw Error('The opening needs a compatible host and height.')
+  const fit = checkOpening(d, o.floorId, walls, o.host, o.along, o.width, dist(...host), o.id)
+  if (!fit.valid || fit.along !== o.along) throw Error(fit.why ?? 'Move the center away from the end of the wall.')
+}

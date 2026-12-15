@@ -97,3 +97,24 @@ assert.deepEqual(
 )
 console.log('geometry ok')
 assert.ok(g.isConvex(rect(0, 0, 2, 1)) && !g.isConvex(L), 'isConvex')
+
+for (const invalid of [
+  [[0,0],[4,0],[2,2],[4,4],[0,4],[2,2]],
+  [[0,0],[4,0],[2,0],[4,4],[0,4]],
+  [[0,0],[4,0],[4,4],[2,0],[0,4]],
+  [[0,0],[4,0],[NaN,4],[0,4]],
+  [[0,0],[4,0],[4,4],[0,4],[4,0]]
+] as Vec2[][]) assert(!g.isSimple(invalid), JSON.stringify(invalid))
+assert.throws(() => g.interiorsOverlap(L, [[0,0],[1,0],[Infinity,2]]))
+assert(!g.interiorsOverlap(L, rect(2,2,1,1)))
+assert(g.interiorsOverlap(L, rect(2 - 1e-9,2,1,1)))
+for (let angle = 0; angle < 180; angle++) {
+  const c = Math.cos(angle * Math.PI / 180), s = Math.sin(angle * Math.PI / 180)
+  const turn = (points: Vec2[]) => points.map(([x, y]): Vec2 => [x*c - y*s, x*s + y*c])
+  const left = turn(rect(.4, 0, .8, 4))
+  for (const delta of [-1e-9, 0, 1e-9]) {
+    const right = turn(rect(1.2 + delta, 0, 3, 4))
+    assert.equal(g.interiorsOverlap(left, right), delta < 0, String(angle))
+    assert.equal(g.interiorsOverlap(right.reverse(), left), delta < 0, String(angle))
+  }
+}

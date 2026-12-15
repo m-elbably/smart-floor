@@ -1,11 +1,13 @@
+import { assertOpeningFits } from '../model'
+import {makeOpening} from '../construction'
 // Door and window tools: hover a wall to see a ghost, it slides along the wall in 5 cm steps,
 // turns red where it would overlap another opening or run off the wall end. F flips a door.
-import type { Opening, OpeningHost, Vec2 } from '@/types'
+import type { OpeningHost, Vec2 } from '@/types'
 import { COLORS, type Shape } from '@/scene/overlay'
 import { store, activeFloor, notify } from '../store'
 import { execute, addEntity } from '../commands'
 import { dist, projectOnSegment, segDistance, add, sub, scale, norm, lerp, dot } from '../geometry'
-import { floorWalls, hostLine, openingOnWall, fitAlong, OPENING_MARGIN } from '../model'
+import { floorWalls, hostLine, checkOpening } from '../model'
 import { DOOR_PRESETS, WINDOW_PRESETS } from '../presets'
 import { format } from '../units'
 import { registerTool, openingFootprint } from './index'
@@ -48,15 +50,7 @@ export function placeOpening(raw: Vec2, width: number, ppm: number, snapStep: bo
   const L = dist(line[0], line[1])
   let along = projectOnSegment(raw, line[0], line[1]).t * L
   if (snapStep) along = Math.round(along / STEP) * STEP
-  const fit = fitAlong(along, width, L)
-  if (fit === null) return { host, along, valid: false, why: 'Wall too short' }
-  const me = openingOnWall(data, { host, along: fit }, walls)
-  const clash = data.openings.some(o => {
-    if (o.id === ignoreId || o.floorId !== activeFloor.value!.id) return false
-    const on = openingOnWall(data, o, walls)
-    return on && me && on.wall.key === me.wall.key && Math.abs(on.center - me.center) < (o.width + width) / 2 + OPENING_MARGIN
-  })
-  return { host, along: fit, valid: !clash, why: clash ? 'Overlaps another opening' : undefined }
+  return checkOpening(data,activeFloor.value!.id,walls,host,along,width,L,ignoreId)
 }
 
 /**
@@ -144,18 +138,9 @@ function makeTool(kind: 'door' | 'window') {
       if (!at) return
       if (!at.valid) return notify(at.why ?? 'Cannot place here')
       const p = preset()
-      const o: Opening = {
-        id: crypto.randomUUID(),
-        floorId: activeFloor.value!.id,
-        host: at.host,
-        along: at.along,
-        kind,
-        preset: p.id,
-        width: p.width,
-        height: p.height,
-        sill: p.sill,
-        props: kind === 'door' ? { ...FLIPS[flip] } : {}
-      }
+      const o=makeOpening(kind,p.id,p,at.host,at.along,kind==="door"?{...FLIPS[flip]}:{})
+      try { assertOpeningFits(store.data!, o, store.settings) }
+      catch { return notify('Check the wall height, opening size and position.') }
       execute(addEntity('openings', o, `Add ${kind}`))
     },
     key(e) {

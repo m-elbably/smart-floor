@@ -18,6 +18,7 @@
   },
   "nativeAllowList": [
     "app.*",
+    "net.request",
     "os.getPath",
     "os.showOpenDialog",
     "os.showSaveDialog",

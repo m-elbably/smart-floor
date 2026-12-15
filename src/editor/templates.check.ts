@@ -10,6 +10,9 @@ import {
 } from './templates'
 import { store } from './store'
 import { bbox } from './geometry'
+import { openDb } from '@/db/sqlite'
+process.chdir('public')
+await openDb()
 
 // 1. Built-in template retrieval
 const rectT = getTemplate('rect')

@@ -8,7 +8,7 @@ import { store, activeFloor, type ToolId } from '../store'
 import { snap, type SnapHit } from '../snapping'
 import { snapTargets, floorWalls, openingOnWall, wallDimensions } from '../model'
 import { format } from '../units'
-import { add, norm, scale, sub } from '../geometry'
+import { add, bbox, norm, scale, sub } from '../geometry'
 import type { Opening } from '@/types'
 import { stairShapes } from './shapes'
 import { itemFootprint } from '@/catalog'
@@ -80,7 +80,7 @@ export function lastEvent() {
 export function attachTools(v: Viewport, o: Overlay) {
   vp = v
   overlay = o
-  const stop = watch(() => [store.selection, store.hover, store.data, store.activeFloorId, store.settings.units, store.showDims], refresh, { deep: true })
+  const stop = watch(() => [store.ui.review, store.ui.highlight, store.selection, store.hover, store.data, store.activeFloorId, store.settings.units, store.showDims], refresh, { deep: true })
   const stopFloor = watch(
     () => store.activeFloorId,
     () => {
@@ -154,6 +154,10 @@ export function openingFootprint(o: Pick<Opening, 'host' | 'along' | 'width'>, t
   return [add(sub(c, h), scale(n, -t)), add(add(c, h), scale(n, -t)), add(add(c, h), scale(n, t)), add(sub(c, h), scale(n, t))]
 }
 
+export function fitSelection(){
+  const points=store.selection.flatMap(id=>outline(id,COLORS.primary,1).flatMap(s=>'points' in s?s.points:[]))
+  if(points.length)vp?.fit(points)
+}
 function outline(id: string, color: string, width: number): Shape[] {
   const data = store.data!
   const room = data.rooms.find(r => r.id === id)
@@ -191,6 +195,20 @@ function wallDims(): Shape[] {
 export function refresh() {
   if (!overlay || !store.data) return
   const shapes: Shape[] = []
+  const review = store.ui.review
+  if (vp && review && review.floorId === store.activeFloorId) {
+    const points = review.polygon
+    // A rotated footprint can start on any edge. Keep its caption above the plan bounds.
+    const { min, max } = bbox(points)
+    const at: Vec2 = [(min[0] + max[0]) / 2, max[1] + 18 / vp.ppm()]
+    shapes.push(
+      { kind: 'fill', points, color: COLORS.primary, opacity: 0.16 },
+      { kind: 'line', points, color: COLORS.primary, dashed: true, closed: true, width: 2.5 },
+      { kind: 'label', at, text: 'Preview · ' + review.name.split(' · ')[0].slice(0, 36) }
+    )
+  }
+  const found=store.data.rooms.find(r=>r.id===store.ui.highlight && r.floorId===store.activeFloorId)
+  if(found)shapes.push(...outline(found.id,COLORS.draw,4))
   if (store.showDims && activeFloor.value) shapes.push(...wallDims())
   const site = store.data.project.site
   if (site && store.tool === 'site') shapes.push({ kind: 'line', points: site, closed: true, color: '#f59e0b', width: 1, dashed: true })

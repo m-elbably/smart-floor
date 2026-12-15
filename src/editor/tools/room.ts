@@ -1,43 +1,16 @@
+import { outlineError } from '../geometry'
 // Room drawing tools: rectangle (drag or click-click), polygon (click vertices), template stamp.
-import type { Room, Vec2 } from '@/types'
+import type { Vec2 } from '@/types'
 import { COLORS, type Shape } from '@/scene/overlay'
-import { store, activeFloor, notify, type ToolId } from '../store'
-import { execute, addEntity, batch, type Command } from '../commands'
-import { area, centroid, dist, ensureCCW, isSimple, lerp, EPS, norm, sub, add, scale } from '../geometry'
+import { store, notify, type ToolId } from '../store'
+import { execute } from '../commands'
+import { area, centroid, dist, lerp, EPS, norm, sub, add, scale } from '../geometry'
 import { format, formatArea } from '../units'
 import { getTemplate } from '../templates'
 import { itemFootprint } from '@/catalog'
 import { registerTool, type PlanEvent } from './index'
+import { stampCommand,templatePoint,addRoom, rectOf, MIN_ROOM_SIDE as MIN } from '../rooms'
 import { createEntry } from './entry'
-
-const MIN = 0.3
-
-/** "Room 3", or "Bathroom 2" when a Bathroom already exists. */
-export function uniqueName(base: string) {
-  const names = new Set(store.data!.rooms.map(r => r.name))
-  if (base !== 'Room' && !names.has(base)) return base
-  for (let i = base === 'Room' ? 1 : 2; ; i++) if (!names.has(`${base} ${i}`)) return `${base} ${i}`
-}
-
-/** Adds a room (plus any `more` commands, e.g. template furniture) as one undo step. */
-export function addRoom(polygon: Vec2[], extra: Partial<Room> = {}, more: Command[] = []) {
-  const room: Room = {
-    id: crypto.randomUUID(),
-    floorId: activeFloor.value!.id,
-    name: '',
-    kind: 'generic',
-    polygon: ensureCCW(polygon),
-    floorMaterial: 'wood',
-    wallColor: '#f2efe9',
-    ceiling: extra.kind !== 'outdoor',
-    ...extra
-  }
-  room.name = uniqueName(extra.name ?? 'Room')
-  const add = addEntity('rooms', room, `Add ${room.name}`)
-  execute(more.length ? batch(`Add ${room.name}`, [add, ...more]) : add)
-  store.selection = [room.id]
-  return room
-}
 
 const units = () => store.settings.units
 const edgeLabels = (poly: Vec2[], closed: boolean): Shape[] =>
@@ -52,7 +25,6 @@ const edgeLabels = (poly: Vec2[], closed: boolean): Shape[] =>
   let cur: Vec2 | null = null
   let clickMode = false
   const entry = createEntry()
-  const rectOf = (a: Vec2, b: Vec2): Vec2[] => [a, [b[0], a[1]], b, [a[0], b[1]]]
 
   function finish(end: Vec2) {
     const w = Math.abs(end[0] - start![0])
@@ -128,8 +100,8 @@ export function polygonTool(spec: PolygonToolSpec) {
   function close() {
     const poly = pts.filter((p, i) => i === 0 || dist(p, pts[i - 1]) > EPS)
     if (poly.length > 2 && dist(poly[0], poly[poly.length - 1]) < EPS) poly.pop()
-    if (poly.length < 3) return notify('An outline needs at least 3 corners')
-    if (!isSimple(poly)) return notify('The outline crosses itself')
+    const error = outlineError(poly)
+    if (error) return notify(error)
     spec.done(poly)
     cancel()
   }
@@ -199,11 +171,7 @@ polygonTool({ id: 'polygon', done: poly => addRoom(poly) })
 {
   let cur: Vec2 | null = null
   let turns = 0
-  const place = ([x, y]: Vec2): Vec2 => {
-    let p: Vec2 = [x, y]
-    for (let i = 0; i < turns; i++) p = [-p[1], p[0]]
-    return [p[0] + cur![0], p[1] + cur![1]]
-  }
+  const place=(p:Vec2)=>templatePoint(p,cur!,turns)
   const currentTemplate = () => getTemplate(store.toolOptions.template)
   const shape = (): Vec2[] => currentTemplate().polygon.map(place)
   registerTool({
@@ -215,23 +183,9 @@ polygonTool({ id: 'polygon', done: poly => addRoom(poly) })
     up(e) {
       if (e.moved || !cur) return
       const t = currentTemplate()
-      const floorId = activeFloor.value!.id
-      const furniture = (t.items ?? []).map(i => {
-        const [x, y] = place(i.at)
-        return addEntity('items', {
-          id: crypto.randomUUID(),
-          floorId,
-          catalogId: i.catalogId,
-          x,
-          y,
-          z: i.z ?? 0,
-          rotation: (i.rotation + turns * 90) % 360,
-          scale: i.scale ?? [1, 1, 1],
-          variant: i.variant ?? null,
-          name: i.name ?? null
-        })
-      })
-      addRoom(shape(), { name: t.name, kind: t.kind, floorMaterial: t.floorMaterial, wallColor: t.wallColor ?? '#f2efe9' }, furniture)
+      const {command,room}=stampCommand(t,cur,turns)
+      execute(command)
+      store.selection=[room.id]
     },
     key(e) {
       if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) return (turns = (turns + 1) % 4), true

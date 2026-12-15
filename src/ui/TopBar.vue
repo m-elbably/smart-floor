@@ -1,6 +1,12 @@
 <script setup lang="ts">
+import { buildSchedule } from '@/export/schedule'
+import { validName,nameError } from '@/editor/names'
+import { guarded, transferAction } from '@/ai/conversation/session'
+import { watch as watchTransfer } from 'vue'
+import {busy,proposal,cancel,navigate} from '@/ai/conversation/session'
+import {visible,toggleNav,panels,chat,tab} from './workspace/workspace'
 import { computed, ref, watch } from 'vue'
-import { store, activeFloor, addFloor, closeProject, updateProject, duplicateFloorAbove } from '@/editor/store'
+import { store, activeFloor, addFloor, updateProject, duplicateFloorAbove } from '@/editor/store'
 import { format } from '@/editor/units'
 import { undo, redo, history } from '@/editor/commands'
 import { notify } from '@/editor/store'
@@ -22,7 +28,7 @@ async function exportProjectFile() {
 const TEXT_EXPORTS = {
   svg: { name: 'SVG image', build: async () => (await import('@/export/svg')).buildSvg(store.data!, store.settings, activeFloor.value!.id), floor: true },
   dxf: { name: 'DXF drawing', build: async () => (await import('@/export/dxf')).buildDxf(store.data!, store.settings, activeFloor.value!.id), floor: true },
-  csv: { name: 'CSV spreadsheet', build: async () => (await import('@/export/schedule')).buildSchedule(store.data!, store.settings.units), floor: false }
+  csv: { name: 'CSV spreadsheet', build: async () => buildSchedule(store.data!, store.settings.units), floor: false }
 }
 async function exportText(ext: keyof typeof TEXT_EXPORTS) {
   if (!store.data || !activeFloor.value) return
@@ -55,7 +61,8 @@ const name = ref('')
 watch(() => store.data?.project.name, n => (name.value = n ?? ''), { immediate: true })
 function commitName() {
   const n = name.value.trim()
-  if (n && store.data && n !== store.data.project.name) updateProject(store.data.project.id, { name: n })
+  if (!validName(n)) notify(nameError)
+  if (validName(n) && store.data && n !== store.data.project.name) updateProject(store.data.project.id, { name: n })
   else name.value = store.data?.project.name ?? ''
 }
 
@@ -67,7 +74,7 @@ const floorItems = computed(() =>
 function stepFloor(dir: 1 | -1) {
   const sorted = [...(store.data?.floors ?? [])].sort((a, b) => a.level - b.level)
   const next = sorted[sorted.findIndex(f => f.id === store.activeFloorId) + dir]
-  if (next) store.activeFloorId = next.id
+  if (next) guarded(()=>{store.selection=[];store.activeFloorId = next.id})
 }
 
 const addItems = [
@@ -78,17 +85,31 @@ const addItems = [
   ],
   [{ label: 'Manage floors…', icon: 'i-lucide-layers', onSelect: () => emit('floors') }]
 ]
+watchTransfer(transferAction,event=>{
+  if(!event)return
+  const {key}=event
+  if(key==='export project')void exportProjectFile()
+  if(key==='export csv')void exportText('csv')
+  if(key==='export svg')void exportText('svg')
+  if(key==='export dxf')void exportText('dxf')
+  if(key==='export png')store.ui.export='png'
+  if(key==='export pdf')store.ui.export='pdf'
+  if(key==='export glb')store.ui.export='glb'
+  if(key==='save project')void save().catch(() => notify('Save failed. Check storage and try again.'))
+  if(key==='settings')emit('settings')
+},{flush:'sync'})
 </script>
 
 <template>
-  <header class="flex items-center gap-2 px-3 h-12 border-b border-default bg-default">
+  <header class="flex items-center gap-1 px-2 h-12 border-b border-default bg-default">
+      <UButton v-if="!visible" aria-label="Show projects" icon="i-lucide-panel-left-open" color="neutral" variant="ghost" @click="toggleNav"/>
     <UTooltip text="Back to projects">
-      <UButton icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="Back to projects" @click="closeProject" />
+      <UButton icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="Back to projects" @click="navigate(null)" />
     </UTooltip>
     <UInput
       v-model="name"
       variant="ghost"
-      class="w-56 font-medium"
+      class="min-w-0 flex-auto font-medium"
       aria-label="Project name"
       @blur="commitName"
       @keydown.enter="($event.target as HTMLInputElement).blur()"
@@ -98,20 +119,20 @@ const addItems = [
     <USelect
       :model-value="store.activeFloorId"
       :items="floorItems"
-      class="w-44"
+      class="max-w-40 min-w-24"
       aria-label="Active floor"
-      @update:model-value="(v: unknown) => (store.activeFloorId = v as string)"
+      @update:model-value="(v: unknown) => guarded(()=>{store.selection=[];store.activeFloorId = v as string})"
     />
-    <UTooltip text="Floor below / above" :kbds="['PageDown']">
+    <div class="extra flex"><UTooltip text="Floor below / above" :kbds="['PageDown']">
       <UFieldGroup>
         <UButton icon="i-lucide-chevron-down" color="neutral" variant="outline" aria-label="Floor below" @click="stepFloor(-1)" />
         <UButton icon="i-lucide-chevron-up" color="neutral" variant="outline" aria-label="Floor above" @click="stepFloor(1)" />
       </UFieldGroup>
     </UTooltip>
-    <UDropdownMenu :items="addItems">
+    </div><UDropdownMenu :items="addItems">
       <UButton icon="i-lucide-plus" color="neutral" variant="ghost" aria-label="Floor actions" />
     </UDropdownMenu>
-    <span v-if="activeFloor" class="text-xs text-muted">h {{ format(activeFloor.height, store.settings.units) }}</span>
+    <span v-if="activeFloor" class="extra text-xs text-muted whitespace-nowrap">h {{ format(activeFloor.height, store.settings.units) }}</span>
     <div class="flex-1" />
     <UFieldGroup>
       <UTooltip :text="history.undo ? `Undo ${history.undo}` : 'Nothing to undo'" :kbds="['meta', 'z']">
@@ -124,7 +145,7 @@ const addItems = [
     <UDropdownMenu :items="exportItems">
       <UButton icon="i-lucide-download" label="Export" color="neutral" variant="ghost" />
     </UDropdownMenu>
-    <UTooltip text="Areas & summary" :kbds="['shift', 's']">
+    <div class="extra flex"><UTooltip text="Areas & summary" :kbds="['shift', 's']">
       <UButton icon="i-lucide-sigma" color="neutral" :variant="store.ui.summary ? 'soft' : 'ghost'" aria-label="Areas and summary" @click="store.ui.summary = !store.ui.summary" />
     </UTooltip>
     <UTooltip text="Command palette" :kbds="['meta', 'k']">
@@ -133,6 +154,19 @@ const addItems = [
     <UTooltip text="Keyboard shortcuts" :kbds="['?']">
       <UButton icon="i-lucide-keyboard" color="neutral" variant="ghost" aria-label="Keyboard shortcuts" @click="store.ui.help = true" />
     </UTooltip>
-    <UButton icon="i-lucide-settings" color="neutral" variant="ghost" aria-label="Settings" @click="emit('settings')" />
+    </div>
+    <UDropdownMenu :items="[
+      {label:'Areas and summary',onSelect:()=>store.ui.summary=true},
+      {label:'Command palette',onSelect:()=>store.ui.palette=true},
+      {label:'Keyboard shortcuts',onSelect:()=>store.ui.help=true},
+      {label:'Settings',onSelect:()=>emit('settings')}
+    ]"><UButton aria-label="More commands" icon="i-lucide-ellipsis" color="neutral" variant="ghost"/></UDropdownMenu>
+    <UButton v-if="panels.closed" icon="i-lucide-sparkles" :label="proposal?'Review':undefined" aria-label="Assistant" variant="soft" @click="chat"/>
+      <UButton v-if="panels.closed&&busy&&!proposal" aria-label="Stop" icon="i-lucide-square" color="error" variant="soft" @click="cancel"/><UButton v-if="panels.closed" aria-label="Inspector" icon="i-lucide-sliders-horizontal" variant="ghost" color="neutral" @click="panels.closed=false;tab='Inspector'"/>
+
   </header>
 </template>
+
+<style scoped>
+@container (max-width: 1020px){.extra{display:none!important}}
+</style>

@@ -7,8 +7,13 @@ import type { Units } from '@/editor/units'
 
 const FT = 0.3048
 
-/** RFC 4180 field: quoted when it holds a comma, quote or line break. */
-const cell = (v: string | number) => (typeof v === 'number' ? String(v) : /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
+// Keep user-supplied labels as text when a spreadsheet opens the CSV.
+function cell(v: string | number) {
+  if (typeof v === 'number') return String(v)
+  const clean = v.replace(/\0/g, '\uFFFD')
+  const text = /^[ \p{Z}\uFEFF]*[=+@|\p{Cc}\p{Cf}-]/u.test(v) ? "'" + clean : clean
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
 const row = (...v: (string | number)[]) => v.map(cell).join(',')
 
 export function buildSchedule(data: ProjectData, units: Units): string {

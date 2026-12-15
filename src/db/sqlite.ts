@@ -1,7 +1,7 @@
 // Owns the single sql.js Database and its file on disk: load, migrate, debounced atomic save, daily backups.
 import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js'
 import { isNeutralino, dataDir, exists, readBin, writeBin, move, copy, stats, remove } from '@/neu'
-import { migrate, exportDb } from './repo'
+import { migrate, exportDb, requireReady, recoverTransaction, onQuarantine } from './repo'
 
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error'
 
@@ -13,6 +13,7 @@ let SQL: SqlJsStatic
 let db: Database | null = null
 let path = ''
 let timer: ReturnType<typeof setTimeout> | undefined
+let generation = 0
 let queue: Promise<void> = Promise.resolve()
 let listener: (s: SaveState) => void = () => {}
 
@@ -33,7 +34,18 @@ export async function newDatabase(bytes?: Uint8Array): Promise<Database> {
 
 export function useDb(): Database {
   if (!db) throw new Error('Database not open')
+  requireReady(db)
   return db
+}
+
+let pause: () => void = () => {}
+export function onDatabaseUnavailable(handler: () => void) {
+  pause = handler
+}
+
+export function recoverConnection() {
+  if (!db) throw new Error('Database not open')
+  recoverTransaction(db)
 }
 
 export function onSaveState(fn: (s: SaveState) => void) {
@@ -47,6 +59,11 @@ async function load(bytes: Uint8Array | null): Promise<Database> {
   const check = d.exec('PRAGMA integrity_check')[0]?.values[0][0] // throws on a non-SQLite file
   if (check !== 'ok') throw new Error(`integrity_check: ${check}`)
   migrate(d)
+  // Only the current app database owns the workspace. Imports and disposable
+  // databases must never pause it.
+  onQuarantine(d, () => {
+    if (db === d) pause()
+  })
   return d
 }
 
@@ -77,29 +94,41 @@ export async function recover(backup: string | null): Promise<Database> {
 }
 
 export function scheduleSave() {
+  generation++
   listener('dirty')
   clearTimeout(timer)
-  timer = setTimeout(save, SAVE_DELAY)
+  timer = setTimeout(() => { void save().catch(() => {}) }, SAVE_DELAY)
 }
 
 /** Save now (also flushes a pending debounced save). Saves are serialised so writes never interleave. */
 export function save(): Promise<void> {
   clearTimeout(timer)
   timer = undefined
-  queue = queue.then(write).catch(e => {
+  const pending = queue.then(async () => {
+    // An edit can arrive while the native write or atomic rename is pending.
+    let snapshot
+    do {
+      clearTimeout(timer)
+      snapshot = generation
+      await write()
+    } while (snapshot !== generation)
+    if (db) requireReady(db)
+    listener('saved')
+  })
+  queue = pending.catch(e => {
     console.error('Save failed', e)
     listener('error')
   })
-  return queue
+  return pending
 }
 
 async function write() {
-  if (!db || !isNeutralino) return listener('saved')
+  if (db) requireReady(db)
+  if (!db || !isNeutralino) return
   listener('saving')
   if (await exists(path)) await rotateBackups()
   await writeBin(`${path}.tmp`, exportDb(db))
   await move(`${path}.tmp`, path) // atomic replace: a crash leaves either the old or the new file
-  listener('saved')
 }
 
 /** Once per calendar day, shift .bak1 -> .bak2 -> .bak3 and copy the current file to .bak1. */

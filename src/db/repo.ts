@@ -42,7 +42,8 @@ function decode<T extends TableName>(table: T, row: Record<string, SqlValue>): T
   return out as unknown as Tables[T]
 }
 
-function all(db: Database, sql: string, params: SqlValue[] = []): Record<string, SqlValue>[] {
+export function all(db: Database, sql: string, params: SqlValue[] = []): Record<string, SqlValue>[] {
+  requireReady(db)
   const stmt = db.prepare(sql)
   try {
     stmt.bind(params)
@@ -55,12 +56,15 @@ function all(db: Database, sql: string, params: SqlValue[] = []): Record<string,
 }
 
 export function migrate(db: Database) {
+  requireReady(db)
   db.exec('PRAGMA foreign_keys = ON')
   const version = db.exec('PRAGMA user_version')[0].values[0][0] as number
   for (let v = version; v < migrations.length; v++) {
     db.exec('BEGIN')
     try {
       db.exec(migrations[v])
+      if (db.exec('PRAGMA foreign_key_check').length || db.exec('PRAGMA integrity_check')[0]?.values[0][0] !== 'ok')
+        throw new Error('Database integrity check failed during migration')
       db.exec(`PRAGMA user_version = ${v + 1}`)
       db.exec('COMMIT')
     } catch (e) {
@@ -72,18 +76,21 @@ export function migrate(db: Database) {
 
 /** Serialise the DB. sql.js reopens the connection on export, which resets connection pragmas, so re-apply them. */
 export function exportDb(db: Database): Uint8Array {
+  requireReady(db)
   const bytes = db.export()
   db.exec('PRAGMA foreign_keys = ON')
   return bytes
 }
 
 export function insert<T extends TableName>(db: Database, table: T, row: Tables[T]) {
+  requireReady(db)
   const r = encode(table, row as unknown as Record<string, unknown>)
   const cols = Object.keys(r).map(ident)
   db.run(`INSERT INTO ${ident(table)} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, Object.values(r))
 }
 
 export function update<T extends TableName>(db: Database, table: T, id: string, patch: Partial<Tables[T]>) {
+  requireReady(db)
   const r = encode(table, patch as Record<string, unknown>)
   delete r.id
   const cols = Object.keys(r).map(ident)
@@ -92,6 +99,7 @@ export function update<T extends TableName>(db: Database, table: T, id: string, 
 }
 
 export function remove(db: Database, table: TableName, id: string) {
+  requireReady(db)
   db.run(`DELETE FROM ${ident(table)} WHERE id = ?`, [id])
 }
 
@@ -138,21 +146,61 @@ export function getSetting<T>(db: Database, key: string, fallback: T): T {
 }
 
 export function setSetting(db: Database, key: string, value: unknown) {
+  requireReady(db)
   db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [
     key,
     JSON.stringify(value)
   ])
 }
 
+export class RollbackError extends Error {}
+
+const uncertain = new WeakSet<Database>()
+const quarantineHandlers = new WeakMap<Database, () => void>()
+
+/** Notify the connection owner even when the caller catches the transaction error. */
+export function onQuarantine(db: Database, handler: () => void) {
+  quarantineHandlers.set(db, handler)
+}
+
+export function requireReady(db: Database) {
+  if (uncertain.has(db)) throw new RollbackError('Database unavailable until transaction recovery.')
+}
+
+// Only an explicit recovery attempt can release the connection. SQLite may
+// have rolled back automatically, or the failed transaction may still be open.
+export function recoverTransaction(db: Database) {
+  if (!uncertain.has(db)) return
+  try {
+    db.exec('ROLLBACK')
+  } catch {
+    // Never commit the original transaction. A fresh BEGIN must succeed first.
+    try {
+      db.exec('BEGIN')
+      db.exec('COMMIT')
+    } catch (cause) {
+      throw new RollbackError('Database recovery failed. Editing remains paused.', { cause })
+    }
+  }
+  uncertain.delete(db)
+}
+
 /** Run `fn` in a transaction; rolls back on error. */
 export function tx<T>(db: Database, fn: () => T): T {
+  requireReady(db)
   db.exec('BEGIN')
   try {
     const out = fn()
     db.exec('COMMIT')
     return out
   } catch (e) {
-    db.exec('ROLLBACK')
+    try {
+      db.exec('ROLLBACK')
+    } catch (rollback) {
+      uncertain.add(db)
+      quarantineHandlers.get(db)?.()
+      throw new RollbackError('Could not confirm transaction rollback', { cause: new AggregateError([e, rollback]) })
+    }
     throw e
   }
 }
@@ -166,7 +214,7 @@ export function remapIds(data: Omit<ProjectData, 'project'>, newId: () => string
   for (const t of ['floors', ...FLOOR_TABLES] as const) for (const row of data[t]) map.set(row.id, newId())
   return {
     map,
-    data: JSON.parse(JSON.stringify(data), (_k, v) => (typeof v === 'string' && map.has(v) ? map.get(v) : v)) as Omit<
+    data: JSON.parse(JSON.stringify(data), (key, v) => (['id','floorId','roomId','wallId'].includes(key) && typeof v === 'string' && map.has(v) ? map.get(v) : v)) as Omit<
       ProjectData,
       'project'
     >

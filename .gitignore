@@ -7,3 +7,18 @@ neutralinojs.log
 .storage/
 public/sql-wasm.wasm
 .tmp-run.log
+.idea/
+.DS_Store
+*.log
+*.sqlite
+*.sqlite.*
+*.db
+*.db-*
+.env
+.env.*
+!.env.example
+*.gguf
+*.safetensors
+
+# Local development notes and review artifacts
+/.local/

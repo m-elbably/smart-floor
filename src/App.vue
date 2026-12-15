@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, watchEffect } from 'vue'
+import { ref, onErrorCaptured, onMounted, watch, watchEffect, nextTick } from 'vue'
 import type { Database } from 'sql.js'
 import { useColorMode } from '@vueuse/core'
 import { openDb, recover, DbOpenError, onSaveState } from './db/sqlite'
+import { WorkspaceRestoreError } from './editor/commands'
 import * as repo from './db/repo'
-import { store, loadSettings, refreshProjects } from './editor/store'
-import HomeView from './ui/HomeView.vue'
-import EditorView from './ui/EditorView.vue'
+import { store, loadSettings, refreshProjects, recoverWorkspace } from './editor/store'
+import { isNeutralino } from './neu'
+import { pendingSwitch, stopAndSwitch, resume, restoreProvider } from './ai/conversation/session'
+
+import WorkspaceShell from './ui/workspace/WorkspaceShell.vue'
 import SettingsModal from './ui/SettingsModal.vue'
 
 const status = ref<'loading' | 'ready' | 'corrupt' | 'failed'>('loading')
@@ -22,7 +25,14 @@ watchEffect(() => (store.dark = mode.state.value === 'dark'))
 function ready(db: Database) {
   loadSettings()
   refreshProjects()
+  restoreProvider()
+  resume()
   status.value = 'ready'
+  if (import.meta.hot && isNeutralino) {
+    nextTick(() => {
+      if (document.querySelector('[aria-label="Design dock"]')) import.meta.hot?.send('smart-floor:ready')
+    })
+  }
   // Dev console access for manual verification: sf.store, sf.repo.listProjects(sf.db)
   if (import.meta.env.DEV) Object.assign(window, { sf: { db, repo, store } })
 }
@@ -40,14 +50,42 @@ async function boot(fn: () => Promise<Database>) {
   }
 }
 
+const retryFailed = ref(false)
+onErrorCaptured(error => {
+  // A failed manual operation may bubble out of its Vue event handler.
+  if (store.recovery && (error instanceof repo.RollbackError || error instanceof WorkspaceRestoreError)) return false
+})
+function retryDatabase() {
+  try {
+    recoverWorkspace()
+    retryFailed.value = false
+  } catch {
+    retryFailed.value = true
+  }
+}
+
 onMounted(() => boot(openDb))
 </script>
 
 <template>
   <UApp>
-    <template v-if="status === 'ready'">
-      <EditorView v-if="store.data" @settings="settingsOpen = true" />
-      <HomeView v-else @settings="settingsOpen = true" />
+    <main v-if="store.recovery" class="h-full grid place-items-center">
+      <section class="max-w-md space-y-3 p-6" role="alert">
+        <h1 class="font-semibold">Editing paused</h1>
+        <p>Smart Floor could not verify the last change. Editing and saving are paused until the database recovers.</p>
+        <p v-if="retryFailed" class="text-error">Recovery failed. Keep the app open and try again.</p>
+        <UButton :label="store.recovery.projectId ? 'Recover project' : 'Recover database'" @click="retryDatabase" />
+      </section>
+    </main>
+    <template v-else-if="status === 'ready'">
+      <WorkspaceShell @settings="settingsOpen = true" />
+
+      <UModal :open="!!pendingSwitch" title="Stop this request?" description="Switching cancels the active request and any pending approval. Applied changes stay in the project." @update:open="v=>!v && (pendingSwitch=null)">
+        <template #footer>
+          <UButton label="Stay" variant="outline" @click="pendingSwitch=null" />
+          <UButton label="Stop and switch" @click="stopAndSwitch" />
+        </template>
+      </UModal>
       <SettingsModal v-model:open="settingsOpen" />
     </template>
     <main v-else class="h-full grid place-items-center">
