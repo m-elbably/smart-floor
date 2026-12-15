@@ -1,0 +1,66 @@
+box_select	Could I select everything inside a rectangle?	Selct stuff in a recangle	عايز أحدد كل اللي جوه مستطيل
+edit_selection	I want to edit a shared property of the selected objects	Chnge a common propert of my selection	عدّل خاصية مشتركة لكل العناصر المحددة
+defaults	Let me adjust the default design settings	Chnge the desgn defalts	غير الإعدادات الافتراضية للتصميم
+undo	Could you reverse my last edit?	Undoo my last chnge	تراجع عن آخر تعديل
+redo	Bring back the change I just undid	Redoo the last chnge	أعد تنفيذ التعديل اللي تراجعت عنه
+project_name	Can we give this project a different name?	Renme the projct	غيّر اسم المشروع
+project_description	I'd like to rewrite the project description	Updte projct descrption	عايز أعدل وصف المشروع
+select_entity	Help me select an individual object on this floor	Selct one entty on this flor	حدد عنصر واحد في الدور الحالي
+favorite	I want to mark a catalog item as a favorite	Mark an itm as favrite	ضيف قطعة من الكتالوج للمفضلة
+view	Can I change the workspace view settings?	Chnge the workspce veiw	عايز أغير إعدادات عرض مساحة العمل
+theme	Can you switch the app to dark mode?	Swich app thme to dark	غيّر مظهر التطبيق للوضع الداكن
+units	I'd prefer to use imperial measurements	Swich measurment unts to imperial	حوّل وحدات القياس للنظام الإنجليزي
+above_floor	We need another storey upstairs	Add a florr abve this one	ضيف دور فوق الدور الحالي
+below_floor	Can you give the building a basement?	Ad a basemnt below	اعمل بدروم تحت المبنى
+duplicate_floor	Make a complete copy of this storey	Duplcate this florr	انسخ الطابق بالكامل كطابق جديد
+edit_floor	Can I adjust this floor's height?	Chnge the florr hight	عايز أعدل ارتفاع الدور
+up_floor	Move this storey up one position in the floor order	Mve this flor up in the ordr	طلّع الدور ده مرتبة في ترتيب الأدوار
+down_floor	Move this floor one place lower in the stack	Mve this flor down one positon	نزّل الطابق ده مرتبة في ترتيب الطوابق
+remove_floor	I no longer need this storey, could you delete it?	Delte a florr	احذف دور من المبنى
+switch_floor	Let me work on another existing floor	Swich to anothr florr	انتقل لدور تاني موجود
+add_stair	Could we put in a staircase between levels?	Ad a staircse	ركب سلم بين الدورين
+edit_stair	I'd like to change the existing stairs	Edt the staircse	عدّل السلم الموجود
+remove_stair	Get rid of the staircase please	Remve the stiarcase	شيل السلم
+stamp_template	Can you place a room from a saved template?	Plce a room templat	حط غرفة من قالب جاهز
+save_template	Keep this room as a reusable template	Sve room as templat	احفظ الغرفة دي كقالب
+delete_template	I want to get rid of a saved room template	Delet saved templte	احذف قالب غرفة محفوظ
+copy_selection	Copy what I have selected to the clipboard	Cpy my selction to clipboard	انسخ العناصر المحددة للحافظة
+cut_selection	Could you cut the selected objects to the clipboard?	Cut selcted objcts	قص العناصر اللي حددتها للحافظة
+paste_selection	Put the clipboard contents on this floor	Pste my clipbord	الصق محتوى الحافظة هنا
+duplicate_selection	Make a second set of the selected objects	Duplcate selcted objects	كرر العناصر المحددة كنسخة ثانية
+move_selection	Shift everything I selected together	Mve my selction	حرّك كل العناصر المحددة مع بعض
+rotate_selection	Turn the entire selection around a pivot	Rotat my selction	دوّر العناصر المحددة حول نقطة
+delete_selection	Get rid of everything I have selected	Delet the selction	امسح كل العناصر المحددة
+room_name	Can we give the living room a new name?	Renme this rom	غيّر اسم الغرفة
+room_floorMaterial	I'd like a different floor finish in my room	Chnge rom floor materal	عايز أغير خامة أرضية الغرفة
+room_wallColor	I'd like to repaint the walls in this room	Chnge rom wall colr	غير لون حوائط الغرفة
+room_ceiling	Can you turn off the ceiling for this room?	Hide rom ceilng	شيل سقف الغرفة
+polygon_room	I want to draw a new L-shaped room	Drw a polgon room	ارسم غرفة جديدة متعددة الأضلاع
+reshape_room	Can we adjust the outline of the living room?	Reshpe the rom	عدّل شكل حدود الغرفة
+remove_room	Let's get rid of the living room	Delet the rom	احذف غرفة المعيشة
+retype_room	Change the room type from living to office	Chnge rom typ to office	غير نوع الغرفة من معيشة لمكتب
+add_wall	Can we put a partition wall here?	Drw a wal	ابني حائط جديد
+edit_wall	Can we change the thickness of this wall?	Edt the wal thicknes	عدّل سمك الحائط
+remove_wall	Please take down this wall	Remve this wal	اهدم الحائط ده
+add_door	Could we put in a new entrance door?	Ad a dor	اعمل لي باب جديد
+edit_door	Can we change the swing of this door?	Edt the dor swing	غير اتجاه فتح الباب
+remove_door	I want this door gone	Delet the dor	شيل الباب ده
+add_window	Can we get some daylight with a new window?	Ad a windw	ركب شباك جديد
+edit_window	I'd like to resize the existing window	Resze the windw	عدّل مقاس الشباك
+remove_window	Can we get rid of this window?	Remve the windw	احذف النافذة دي
+place_item	I could use a sofa in here	Plce a soffa	حط كنبة في الصالة
+browse_catalog	Show me the available sofa options	Brwse furnture catlog	وريني الكنب المتاح في كتالوج الأثاث
+move_item	Can we shift the sofa to a different spot?	Mve the soffa	انقل الكنبة لمكان تاني
+rotate_item	Turn the sofa around for me	Rotte the soffa	لف الكنبة
+resize_item	Can we make this sofa a bit smaller?	Resze the soffa	صغّر حجم الكنبة
+rename_item	Let me give the sofa a different name	Renme the soffa	غير اسم الكنبة
+elevate_item	Raise the chair off the floor a little	Elvate the chari	ارفع الكرسي عن الأرض شوية
+recolor_item	I'd like a different color for this sofa	Recolr the soffa	غير لون الكنبة
+remove_item	Can we get rid of the sofa?	Remve the soffa	شيل الكنبة من التصميم
+add_zone	I would love a pool in the yard	Ad a gardn pool	اعمل حمام سباحة في الحديقة
+polygon_zone	Can I outline a new irregular garden zone with several corners?	Drw a polgon gardn zone	ارسم منطقة حديقة متعددة الأضلاع
+set_site	I'd like to draw the property boundary	Set the ste boundry	ارسم حدود قطعة الأرض
+clear_site	Please erase the plot boundary	Remve site boundry	امسح حدود الأرض
+change_zone	Can we change the surface of this garden zone?	Edt gardn zone surfface	غير نوع سطح منطقة الحديقة
+reshape_zone	I want to adjust the outline of this garden zone	Reshpe gardn zone	عدّل شكل حدود منطقة الحديقة
+remove_zone	Get rid of the garden zone	Delet gardn zne	احذف منطقة الحديقة

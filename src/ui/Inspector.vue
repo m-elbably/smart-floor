@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { validName, nameError } from '@/editor/names'
+import { assertOpeningFits } from '@/editor/model'
+import { assertItem, itemLimits,normalizeRotation } from '@/editor/furniture'
+import { zoneKind } from "@/editor/outdoor"
 // Properties of the selection. Same-kind multi-select edits the shared fields in one undoable batch.
 import { computed } from 'vue'
 import { store, notify } from '@/editor/store'
@@ -10,7 +14,7 @@ import { warningText } from '@/editor/tools/shapes'
 import { format, formatArea } from '@/editor/units'
 import { FLOOR_MATERIALS, ROOM_KINDS, DOOR_PRESETS, WINDOW_PRESETS, ZONE_KINDS, POOL_DEPTH } from '@/editor/presets'
 import { deleteSelection } from '@/editor/clipboard'
-import { rotateSelection, getSelectedEntities } from '@/editor/rotate'
+import { rotateSelection, canRotateSelection } from '@/editor/rotate'
 import type { Item, Opening, Room, Stair, StairParams, Wall } from '@/types'
 import { catalogItem } from '@/catalog'
 import LengthInput from './LengthInput.vue'
@@ -29,20 +33,26 @@ const zones = computed(() => (table.value === 'zones' ? list<'zones'>() : []))
 const items = computed(() => (table.value === 'items' ? list<'items'>() : []))
 const item = computed<Item | null>(() => one(items.value))
 const itemDef = computed(() => catalogItem(common(items.value, 'catalogId') ?? ''))
-const scaleLimits = computed(() => itemDef.value?.scale ?? { min: 0.5, max: 2 })
+const scaleLimits = computed(() => {
+  const bounds = items.value.map(i => itemLimits(catalogItem(i.catalogId)))
+  return { min: Math.max(...bounds.map(b => b.min)), max: Math.min(...bounds.map(b => b.max)) }
+})
 function setItems(patch: (it: Item) => Partial<Item>, label = 'Edit items') {
+  try { items.value.forEach(it => assertItem({ ...it, ...patch(it) })) }
+  catch { return notify('Check the selected variants and scale limits.') }
   const cmds = items.value.map(it => updateEntity('items', it.id, patch(it)))
   execute(cmds.length === 1 ? cmds[0] : batch(label, cmds))
 }
 const zoneItems = Object.entries(ZONE_KINDS).map(([value, z]) => ({ value, label: z.label, icon: z.icon }))
 function setZoneKind(kind: string) {
-  const cmds = zones.value.map(z => updateEntity('zones', z.id, { kind: kind as never, props: kind === 'pool' ? { depth: POOL_DEPTH, ...z.props } : z.props }))
+  const cmds = zones.value.map(z => updateEntity('zones', z.id, zoneKind(z,kind as typeof z.kind)))
   execute(cmds.length === 1 ? cmds[0] : batch('Edit zones', cmds))
 }
 
 // ---------- stairs ----------
 const stairSol = (s: Stair) => solve(s.kind, s.params, stairRise(store.data!, s.floorId, store.settings.slab))
 function setStair(patch: Partial<Pick<Stair, 'kind' | 'rotation'>>, params: Partial<StairParams> = {}) {
+  if(patch.rotation!==undefined)patch.rotation=normalizeRotation(patch.rotation)
   const cmds = stairs.value.map(s => updateEntity('stairs', s.id, { ...patch, params: { ...s.params, ...params } }))
   execute(cmds.length === 1 ? cmds[0] : batch('Edit stairs', cmds))
   const w = stairs.value.map(stairSol).flatMap(s => s.warnings)
@@ -65,7 +75,20 @@ function common<T, K extends keyof T>(items: T[], k: K): T[K] | undefined {
 function set(field: string, value: unknown) {
   const t = table.value
   if (!t) return
-  const cmds = sel.value.map(s => updateEntity(t, s.e.id, { [field]: value } as never))
+  if(field === 'name' && !validName(value)) return notify(nameError)
+  const outdoor = t==='rooms' && field==='kind' && value==='outdoor'
+  if(t==='rooms' && ['wallColor','ceiling'].includes(field) && rooms.value.some(r=>r.kind==='outdoor')) return notify('Outdoor rooms have no walls or ceiling.')
+  const patch = { [field]: value, ...(outdoor ? {ceiling:false}:{}) }
+  if (store.data && (t==='walls' || outdoor)) {
+    const next = {...store.data,[t]:store.data[t].map(row=>store.selection.includes(row.id)?{...row,...patch}:row)}
+    try {
+      for(const opening of next.openings) {
+        const host = 'roomId' in opening.host ? opening.host.roomId : opening.host.wallId
+        if(store.selection.includes(host))assertOpeningFits(next,opening,store.settings)
+      }
+    } catch {return notify('This change would invalidate a hosted opening.')}
+  }
+  const cmds = sel.value.map(s => updateEntity(t, s.e.id, patch as never))
   execute(cmds.length === 1 ? cmds[0] : batch(`Edit ${sel.value.length} ${t}`, cmds))
 }
 
@@ -80,6 +103,8 @@ function setOpening(patch: Partial<Opening>) {
     const next = { ...o, ...patch }
     const along = fitAlong(next.along, next.width, edgeLength(o))
     if (along === null) return notify('That size does not fit on the wall')
+    try { assertOpeningFits(store.data!, { ...next, along }, store.settings) }
+    catch { return notify('The opening needs space on a compatible wall.') }
     cmds.push(updateEntity('openings', o.id, { ...patch, along }))
   }
   execute(cmds.length === 1 ? cmds[0] : batch('Edit openings', cmds))
@@ -111,23 +136,20 @@ const title = computed(() => {
 const u = () => store.settings.units
 const kindItems = ROOM_KINDS.map(k => ({ value: k as string, label: k[0].toUpperCase() + k.slice(1) }))
 const materialItems = Object.entries(FLOOR_MATERIALS).map(([value, m]) => ({ value, label: m.label }))
-const canRotate = computed(() => {
-  const { rooms, walls, items, stairs, zones, openings } = getSelectedEntities()
-  return rooms.length + walls.length + items.length + stairs.length + zones.length > 0 || openings.some(o => o.kind === 'door')
-})
+const canRotate = computed(canRotateSelection)
 </script>
 
 <template>
-  <aside v-if="sel.length" class="w-72 shrink-0 border-l border-default bg-default overflow-y-auto" aria-label="Inspector">
+  <aside v-if="sel.length" class="flex-1 min-h-0 bg-default overflow-y-auto" aria-label="Inspector">
     <header class="flex items-center justify-between px-4 h-11 border-b border-default">
-      <h2 class="font-semibold text-highlighted">{{ title }}</h2>
+      <h2 class="font-semibold text-highlighted truncate min-w-0" :title="title">{{ title }}</h2>
       <div class="flex items-center gap-0.5">
         <template v-if="canRotate">
-          <UTooltip text="Rotate 90° CCW" :kbds="['shift', 'r']">
-            <UButton icon="i-lucide-rotate-ccw" color="neutral" variant="ghost" size="sm" aria-label="Rotate counter-clockwise" @click="rotateSelection(-90)" />
+          <UTooltip text="Rotate −90°">
+            <UButton icon="i-lucide-rotate-ccw" color="neutral" variant="ghost" size="sm" aria-label="Rotate by −90°" @click="rotateSelection(-90)" />
           </UTooltip>
-          <UTooltip text="Rotate 90° CW" :kbds="['r']">
-            <UButton icon="i-lucide-rotate-cw" color="neutral" variant="ghost" size="sm" aria-label="Rotate clockwise" @click="rotateSelection(90)" />
+          <UTooltip text="Rotate +90°">
+            <UButton icon="i-lucide-rotate-cw" color="neutral" variant="ghost" size="sm" aria-label="Rotate by +90°" @click="rotateSelection(90)" />
           </UTooltip>
         </template>
         <UTooltip text="Delete" :kbds="['delete']">
@@ -148,7 +170,7 @@ const canRotate = computed(() => {
         <UFormField label="Floor material">
           <USelect :model-value="common(rooms, 'floorMaterial')" :items="materialItems" placeholder="Mixed" class="w-full" @update:model-value="(v: unknown) => set('floorMaterial', v)" />
         </UFormField>
-        <UFormField label="Wall colour">
+        <UFormField v-if="rooms.every(r=>r.kind!=='outdoor')" label="Wall colour">
           <input
             type="color"
             :value="common(rooms, 'wallColor') ?? '#f2efe9'"
@@ -157,7 +179,7 @@ const canRotate = computed(() => {
             @change="(e: Event) => set('wallColor', (e.target as HTMLInputElement).value)"
           />
         </UFormField>
-        <USwitch :model-value="common(rooms, 'ceiling') ?? true" label="Ceiling (shown in walk mode)" @update:model-value="(v: boolean) => set('ceiling', v)" />
+        <USwitch v-if="rooms.every(r=>r.kind!=='outdoor')" :model-value="common(rooms, 'ceiling') ?? true" label="Ceiling (shown in walk mode)" @update:model-value="(v: boolean) => set('ceiling', v)" />
         <UFormField label="Rotate">
           <div class="grid grid-cols-4 gap-1.5 w-full">
             <UButton size="xs" variant="soft" color="neutral" label="-90°" block @click="rotateSelection(-90)" />
@@ -286,7 +308,7 @@ const canRotate = computed(() => {
               :step="15"
               size="sm"
               :format-options="{ style: 'unit', unit: 'degree', maximumFractionDigits: 1 }"
-              @update:model-value="(v: number | null) => v !== null && setItems(() => ({ rotation: ((v % 360) + 360) % 360 }), 'Rotate')"
+              @update:model-value="(v: number | null) => v !== null && setItems(() => ({ rotation: normalizeRotation(v) }), 'Rotate')"
             />
           </UFormField>
           <UFormField label="Scale" :help="`${scaleLimits.min}× – ${scaleLimits.max}×`">
@@ -365,7 +387,7 @@ const canRotate = computed(() => {
               :step="15"
               size="sm"
               :format-options="{ style: 'unit', unit: 'degree' }"
-              @update:model-value="(v: number | null) => v !== null && setStair({ rotation: ((v % 360) + 360) % 360 })"
+              @update:model-value="(v: number | null) => v !== null && setStair({ rotation: normalizeRotation(v) })"
             />
           </UFormField>
         </div>

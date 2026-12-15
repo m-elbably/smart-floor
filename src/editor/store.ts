@@ -1,9 +1,11 @@
 // The single reactive app store and its actions. UI reads it; actions persist via repo + scheduleSave.
-// Project/floor actions write directly (not undoable); entity edits go through editor/commands.ts.
+// Floor actions and entity edits go through editor/commands.ts.
+import {validName,validDescription,nameError} from './names'
+import { assertOpeningFits, type OpeningReview } from './model'
 import { reactive, computed } from 'vue'
 import type { Floor, Project, Vec2 } from '@/types'
 import type { View, FloorVisibility } from '@/scene/viewport'
-import { useDb, scheduleSave, type SaveState } from '@/db/sqlite'
+import { useDb, onDatabaseUnavailable, recoverConnection, scheduleSave, type SaveState } from '@/db/sqlite'
 import * as repo from '@/db/repo'
 import type { ProjectData } from '@/db/repo'
 import * as floorOps from './floors'
@@ -44,6 +46,7 @@ export type ToolId = 'select' | 'rect' | 'polygon' | 'template' | 'wall' | 'door
 
 export const store = reactive({
   projects: [] as Project[],
+  recovery: null as { projectId: string | null } | null,
   data: null as ProjectData | null,
   activeFloorId: '',
   settings: { ...DEFAULT_SETTINGS } as Settings,
@@ -57,7 +60,7 @@ export const store = reactive({
   tool: 'select' as ToolId,
   toolOptions: { template: 'rect', door: 'single', window: 'standard', stair: 'straight', zone: 'grass', wall: 'wall', item: '' },
   customTemplates: [] as RoomTemplate[],
-  catalogOpen: true,
+  catalogOpen: false,
   walkLocked: false,
   showDims: false,
   showLabels: true,
@@ -74,6 +77,9 @@ export const store = reactive({
     saveTemplate: false,
     /** Bumped to frame the active floor in the viewport. */
     fit: 0,
+    review: null as null | { polygon: Vec2[]; name: string; floorId: string; opening?: OpeningReview; lines?: Vec2[][]; color?: string },
+    highlight: '',
+    focus: null as null | Vec2[],
     export: null as null | 'png' | 'glb' | 'pdf',
     confirm: null as null | { title: string; text: string; yes: string; no: string; onYes: () => void; onNo: () => void }
   }
@@ -99,33 +105,30 @@ export function loadSettings() {
 }
 
 export function saveSettings(patch: Partial<Settings>) {
+  repo.setSetting(useDb(), 'settings', {...store.settings,...patch})
   Object.assign(store.settings, patch)
-  repo.setSetting(useDb(), 'settings', store.settings)
   scheduleSave()
 }
 
 export function saveCustomTemplate(template: RoomTemplate): string {
   const id = template.id || `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
   const t: RoomTemplate = { ...template, id, custom: true, createdAt: template.createdAt ?? Date.now() }
-  const existing = store.customTemplates.findIndex(x => x.id === id)
-  if (existing >= 0) {
-    store.customTemplates[existing] = t
-  } else {
-    store.customTemplates.push(t)
-  }
-  try {
-    repo.setSetting(useDb(), 'customTemplates', store.customTemplates)
-    scheduleSave()
-  } catch {}
+  const next=store.customTemplates.slice()
+  const existing=next.findIndex(x=>x.id===id)
+  if(existing>=0)next[existing]=t
+  else next.push(t)
+  persistTemplates(next)
   return id
 }
 
-export function deleteCustomTemplate(id: string) {
-  store.customTemplates = store.customTemplates.filter(t => t.id !== id)
-  try {
-    repo.setSetting(useDb(), 'customTemplates', store.customTemplates)
-    scheduleSave()
-  } catch {}
+function persistTemplates(next:RoomTemplate[]){
+  repo.setSetting(useDb(),'customTemplates',next)
+  store.customTemplates=next
+  scheduleSave()
+}
+
+export function deleteCustomTemplate(id:string){
+  persistTemplates(store.customTemplates.filter(t=>t.id!==id))
   if (store.toolOptions.template === id) {
     store.toolOptions.template = 'rect'
   }
@@ -137,9 +140,11 @@ export function refreshProjects() {
   store.projects = repo.listProjects(useDb())
 }
 
-export function createProject(name: string, description = ''): Project {
+export type CreationHook = (project: Project, floor: Floor) => void
+export function createProject(name: string, description = '', onInsert?: CreationHook): Project {
   const db = useDb()
   const now = Date.now()
+  if(!validName(name) || !validDescription(description)) throw Error('Invalid project name or description.')
   const project: Project = { id: uid(), name, description, thumbnail: null, site: null, createdAt: now, updatedAt: now }
   const floor: Floor = {
     id: uid(),
@@ -153,6 +158,7 @@ export function createProject(name: string, description = ''): Project {
   repo.tx(db, () => {
     repo.insert(db, 'projects', project)
     repo.insert(db, 'floors', floor)
+    onInsert?.(project, floor)
   })
   scheduleSave()
   refreshProjects()
@@ -160,8 +166,11 @@ export function createProject(name: string, description = ''): Project {
 }
 
 export function updateProject(id: string, patch: Partial<Pick<Project, 'name' | 'description'>>) {
-  repo.update(useDb(), 'projects', id, { ...patch, updatedAt: Date.now() })
-  if (store.data?.project.id === id) Object.assign(store.data.project, patch)
+  if ((patch.name !== undefined && !validName(patch.name)) || (patch.description !== undefined && !validDescription(patch.description))) throw Error('Invalid project name or description.')
+  const project = store.data?.project.id === id ? store.data.project : store.projects.find(p => p.id === id)
+  const updatedAt = Math.max(Date.now(), (project?.updatedAt ?? 0) + 1)
+  repo.update(useDb(), 'projects', id, { ...patch, updatedAt })
+  if (store.data?.project.id === id) Object.assign(store.data.project, patch, { updatedAt })
   scheduleSave()
   refreshProjects()
 }
@@ -180,9 +189,56 @@ export function deleteProject(id: string) {
   refreshProjects()
 }
 
+function pauseWorkspace() {
+  if (store.recovery) return
+  // A null target means Home. It still needs the same connection recovery.
+  store.recovery = { projectId: store.data?.project.id ?? null }
+  store.selection = []
+  store.ui.review = null
+  store.ui.highlight = ''
+  store.ui.focus = null
+  store.ui.confirm = null
+  store.hover = null
+  store.tool = 'select'
+  store.view = '2d'
+  store.activeFloorId = ''
+  store.data = null
+  commands.bind(null)
+}
+
+onDatabaseUnavailable(pauseWorkspace)
+
+export function recoverWorkspace() {
+  const target = store.recovery
+  if (!target) return
+  recoverConnection()
+  refreshProjects()
+  if (target.projectId) {
+    try {
+      loadProject(target.projectId)
+    } catch {
+      // A verified connection is usable even when this project is gone or unreadable.
+      useDb()
+      store.data = null
+      store.activeFloorId = ''
+      commands.bind(null)
+      notify('Database recovered. The previous project could not be opened. Returned to Home.')
+    }
+  }
+  // A pending save of earlier successful work may have been blocked.
+  scheduleSave()
+  store.recovery = null
+}
+
 export function openProject(id: string) {
+  if (store.recovery?.projectId === id) return recoverWorkspace()
+  if (store.recovery) throw new repo.RollbackError('Database unavailable until transaction recovery.')
+  loadProject(id)
+}
+
+function loadProject(id: string) {
   const data = repo.loadProject(useDb(), id)
-  if (!data) throw new Error(`Project ${id} not found`)
+  if (!data?.floors.length) throw new Error('Project unavailable or missing floors.')
   store.data = data
   store.activeFloorId = (data.floors.find(f => f.level === 0) ?? data.floors[0]).id
   store.selection = []
@@ -191,7 +247,22 @@ export function openProject(id: string) {
 
 /** Commands edit store.data (reactive) + SQLite; every edit bumps updatedAt and schedules a save. */
 function bindCommands() {
-  commands.bind(store.data ? { db: useDb(), data: store.data, changed: touch } : null)
+  commands.bind(store.data ? {
+    db: useDb(), data: store.data, revise,
+    changed() {
+      const project = store.data!.project
+      store.projects = [{ ...project }, ...store.projects.filter(p => p.id !== project.id)]
+      scheduleSave()
+    },
+    activateFloor(id){
+      if(store.activeFloorId!==id)store.selection=[]
+      store.activeFloorId=id
+    },
+    reconcileSelection() {
+      store.selection = store.selection.filter(id => commands.locate(id))
+    },
+    unavailable: pauseWorkspace
+  } : null)
 }
 
 // ---------- thumbnails [FR-04] ----------
@@ -218,6 +289,9 @@ export function maybeCaptureThumbnail() {
 
 export function closeProject() {
   captureThumbnail()
+  store.ui.highlight = ''
+  store.ui.focus = null
+  store.ui.review = null
   store.data = null
   bindCommands()
   store.selection = []
@@ -225,95 +299,88 @@ export function closeProject() {
   refreshProjects()
 }
 
+function revise(project: repo.ProjectData['project']) {
+  const db = useDb()
+  const updatedAt = Math.max(Date.now(), project.updatedAt + 1)
+  repo.update(db, 'projects', project.id, { updatedAt })
+  if (db.getRowsModified() !== 1) throw new Error('Could not update project revision.')
+  project.updatedAt = updatedAt
+}
+
 /** Mark the open project modified (bumps updatedAt, schedules autosave). */
 export function touch() {
   if (!store.data) return
-  store.data.project.updatedAt = Date.now()
-  repo.update(useDb(), 'projects', store.data.project.id, { updatedAt: store.data.project.updatedAt })
+  revise(store.data.project)
   scheduleSave()
 }
 
 // ---------- floors ----------
 
-/** Persist a new floor order/elevations and put it in the store. */
-function commitFloors(floors: Floor[]) {
-  const db = useDb()
-  repo.tx(db, () => {
-    for (const f of floors) repo.update(db, 'floors', f.id, { level: f.level, elevation: f.elevation })
-  })
-  store.data!.floors = floors
-  touch()
-}
+export type StackEdit = {op:'above'|'below';patch?:Partial<Pick<Floor,'name'|'height'|'slab'>>} | {op:'duplicate'|'remove'|'up'|'down';id:string} |
+  {op:'edit';id:string;patch:Partial<Pick<Floor,'name'|'height'|'slab'>>}
 
-export function addFloor(where: 'above' | 'below') {
-  if (!store.data) return
-  const floor: Floor = {
-    id: uid(),
-    projectId: store.data.project.id,
-    name: '',
-    level: 0,
-    elevation: 0,
-    height: store.settings.floorHeight,
-    slab: store.settings.slab
+export function prepareStack(edit:StackEdit){
+  const data=store.data!
+  if ('patch' in edit && edit.patch) {
+    const {name,height,slab}=edit.patch
+    if(name!==undefined && !validName(name))throw Error(nameError)
+    if(height!==undefined && !(height>=1.8&&height<=10) || slab!==undefined && !(slab>=0&&slab<=1))throw Error('Check the floor height and slab thickness.')
   }
-  const floors = floorOps.addFloor(store.data.floors.map(f => ({ ...f })), floor, where)
-  floor.name = floorOps.defaultFloorName(floor.level)
-  repo.insert(useDb(), 'floors', floor)
-  commitFloors(floors)
-  store.activeFloorId = floor.id
+  let floors=floorOps.sortByLevel(data.floors.map(f=>({...f})))
+  const original=store.activeFloorId
+  let active=original
+  const target='id' in edit?floors.find(f=>f.id===edit.id):undefined
+  if('id' in edit&&!target)throw Error('Floor no longer available.')
+  let copied:Partial<Pick<ProjectData,'rooms'|'walls'|'openings'>>|undefined
+  if(edit.op==='above'||edit.op==='below'||edit.op==='duplicate'){
+    const floor:Floor={id:uid(),projectId:data.project.id,name:'',level:0,elevation:0,
+      height:target?.height??store.settings.floorHeight,slab:store.settings.slab}
+    if ('patch' in edit) Object.assign(floor, edit.patch)
+    floors=floorOps.addFloor(floors,floor,edit.op==='below'?'below':'above')
+    floor.name=floor.name.trim() || floorOps.defaultFloorName(floor.level)
+    active=floor.id
+    if(target){
+      const from=(e:{floorId:string})=>e.floorId===target.id
+      const res=repo.remapIds({floors:[target],rooms:data.rooms.filter(from),walls:data.walls.filter(from),
+        openings:data.openings.filter(from),items:[],stairs:[],zones:[]})
+      const setFloor=<T extends {floorId:string}>(e:T)=>({...e,floorId:floor.id})
+      copied={rooms:res.data.rooms.map(setFloor),walls:res.data.walls.map(setFloor),openings:res.data.openings.map(setFloor)}
+    }
+  }else if(edit.op==='remove'){
+    if(floors.length<2)throw Error('Keep at least one floor.')
+    floors=floorOps.removeFloor(floors,edit.id)
+    if(active===edit.id)active=(floors.find(f=>f.level===0)??floors[0]).id
+  }else if(edit.op==='edit'){
+    Object.assign(target!,edit.patch)
+    floorOps.restack(floors,floorOps.groundIndexOf(floors))
+  }else if(edit.op==='up'||edit.op==='down'){
+    floors=floorOps.moveFloor(floors,edit.id,edit.op==='up'?1:-1)
+  }
+  if(edit.op==='edit' && edit.patch.height!==undefined)
+    for(const opening of data.openings.filter(o=>o.floorId===edit.id)) assertOpeningFits({...data,floors},opening,store.settings)
+  const command=commands.stackCommand('Floor · '+edit.op,floors,original,active,copied)
+  return {command,floors,active}
 }
 
-export function updateFloor(id: string, patch: Partial<Pick<Floor, 'name' | 'height' | 'slab'>>) {
-  if (!store.data) return
-  repo.update(useDb(), 'floors', id, patch)
-  const floors = store.data.floors.map(f => (f.id === id ? { ...f, ...patch } : { ...f }))
-  commitFloors(floorOps.restack(floorOps.sortByLevel(floors), floorOps.groundIndexOf(floorOps.sortByLevel(floors))))
+export function addFloor(where:'above'|'below'){
+  if(store.data)commands.execute(prepareStack({op:where}).command)
 }
-
-export function moveFloor(id: string, dir: 1 | -1) {
-  if (!store.data) return
-  commitFloors(floorOps.moveFloor(store.data.floors.map(f => ({ ...f })), id, dir))
+export function updateFloor(id:string,patch:Partial<Pick<Floor,'name'|'height'|'slab'>>){
+  const floor=store.data?.floors.find(f=>f.id===id)
+  if(!floor || Object.entries(patch).every(([k,v])=>floor[k as keyof Floor]===v))return
+  let edit
+  try { edit=prepareStack({op:'edit',id,patch}) } catch (error) {
+    notify(error instanceof Error ? error.message : 'Check the floor details.')
+    return
+  }
+  commands.execute(edit.command)
 }
-
-/** Copy a floor's rooms, free walls, doors and windows onto a new floor on top [FR-14]. */
-export function duplicateFloorAbove(id: string) {
-  if (!store.data) return
-  const src = store.data.floors.find(f => f.id === id)
-  if (!src) return
-  addFloor('above')
-  const target = activeFloor.value!
-  updateFloor(target.id, { height: src.height })
-  const ids = new Map<string, string>()
-  const nid = (old: string) => ids.get(old) ?? (ids.set(old, uid()), ids.get(old)!)
-  const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
-  const rooms = store.data.rooms.filter(r => r.floorId === id).map(r => ({ ...clone(r), id: nid(r.id), floorId: target.id }))
-  const walls = store.data.walls.filter(w => w.floorId === id).map(w => ({ ...clone(w), id: nid(w.id), floorId: target.id }))
-  const openings = store.data.openings
-    .filter(o => o.floorId === id)
-    .map(o => ({
-      ...clone(o),
-      id: nid(o.id),
-      floorId: target.id,
-      host: 'roomId' in o.host ? { roomId: nid(o.host.roomId), edge: o.host.edge } : { wallId: nid(o.host.wallId) }
-    }))
-  const db = useDb()
-  repo.tx(db, () => {
-    for (const r of rooms) repo.insert(db, 'rooms', r)
-    for (const w of walls) repo.insert(db, 'walls', w)
-    for (const o of openings) repo.insert(db, 'openings', o)
-  })
-  store.data.rooms.push(...rooms)
-  store.data.walls.push(...walls)
-  store.data.openings.push(...openings)
-  touch()
+export function moveFloor(id:string,dir:1|-1){
+  if(store.data)commands.execute(prepareStack({op:dir===1?'up':'down',id}).command)
 }
-
-export function removeFloor(id: string) {
-  if (!store.data || store.data.floors.length < 2) return
-  const floors = floorOps.removeFloor(store.data.floors.map(f => ({ ...f })), id)
-  repo.remove(useDb(), 'floors', id) // cascades to everything on the floor
-  for (const t of repo.FLOOR_TABLES) (store.data[t] as { floorId: string }[]) = store.data[t].filter(e => e.floorId !== id)
-  if (store.activeFloorId === id) store.activeFloorId = (floors.find(f => f.level === 0) ?? floors[0]).id
-  commitFloors(floors)
-  bindCommands() // history may reference the deleted floor's entities
+export function duplicateFloorAbove(id:string){
+  if(store.data?.floors.some(f=>f.id===id))commands.execute(prepareStack({op:'duplicate',id}).command)
+}
+export function removeFloor(id:string){
+  if(store.data&&store.data.floors.length>1)commands.execute(prepareStack({op:'remove',id}).command)
 }

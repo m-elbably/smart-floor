@@ -62,3 +62,12 @@ assert.ok(csv.some(l => /^Ground,.*,2$/.test(l) && !l.includes('door')), 'two id
 const ft = buildSchedule(data, 'imperial')
 assert.ok(ft.includes('Area (ft²)') && ft.includes(',129.17,'), '12 m² ≈ 129.17 ft²')
 console.log('plan exports ok')
+
+const labelCsv = buildSchedule({ ...data, rooms: [{ ...data.rooms[0], name: ' =1+1' }] }, 'metric')
+assert.ok(labelCsv.includes("Ground,' =1+1,living,12,"), 'formula-like names stay text')
+
+for (const value of ['\tcmd','|calc','\0=1+1','  +x','\uFEFF@SUM',' \tlabel','-1']) {
+  const schedule=buildSchedule({...data,rooms:[{...data.rooms[0],name:value}]},'metric')
+  assert.ok(schedule.split('\r\n')[2].startsWith("Ground,'"),JSON.stringify(value))
+  assert(!schedule.includes('\0'))
+}

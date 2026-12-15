@@ -1,3 +1,5 @@
+import {boxSelection} from '../box'
+import {translateSelection} from '../rotate'
 // Select tool: click / Shift+click / box select; drag to move; with one room or zone selected, drag its
 // vertices or edges, double-click an edge to add a vertex, double-click a vertex to delete it.
 // Drags preview straight into the store and commit one command on release.
@@ -5,9 +7,8 @@ import type { Item, Opening, Room, Stair, Vec2, Wall, Zone } from '@/types'
 import { COLORS, type Shape } from '@/scene/overlay'
 import { store, notify } from '../store'
 import { execute, batch, preview, updateEntity, removeEntity, find, type Command } from '../commands'
-import { add, sub, dot, scale, dist, edges, isSimple, projectOnSegment, segDistance, bbox, norm, lerp } from '../geometry'
-import { refitOpenings, openingPoint, stairRise } from '../model'
-import { solve, toPlan } from '../stairs'
+import { add, sub, dot, scale, dist, edges, isSimple, projectOnSegment, segDistance, norm, lerp } from '../geometry'
+import { refitOpenings } from '../model'
 import { format } from '../units'
 import { registerTool, type PlanEvent } from './index'
 import { placeOpening, openingDistanceGuides, type Placement } from './opening'
@@ -16,6 +17,7 @@ import {
   getSelectionBbox,
   getSelectionOrigin,
   getSelectedEntities,
+  canRotateSelection,
   rotateSelectionCmd,
   rotateSelection,
   previewRotate,
@@ -79,7 +81,7 @@ interface RotateHandleInfo {
 }
 
 function rotateHandleInfo(ppm: number): RotateHandleInfo | null {
-  if (!store.selection.length) return null
+  if (!store.selection.length || !canRotateSelection()) return null
   const { rooms, walls, items, stairs, zones } = getSelectedEntities()
   const total = rooms.length + walls.length + items.length + stairs.length + zones.length
   if (total === 0) return null
@@ -132,19 +134,6 @@ function polygonCommand(room: Shaped, poly: Vec2[], oldPoly: Vec2[], label: stri
 }
 
 /** Move every movable selected entity by `d` (openings ride along with their hosts). */
-function translateSelection(d: Vec2, label: string): Command | null {
-  const data = store.data!
-  const sel = (id: string) => store.selection.includes(id)
-  const cmds: Command[] = [
-    ...data.rooms.filter(r => sel(r.id)).map(r => updateEntity('rooms', r.id, { polygon: r.polygon.map(p => add(p, d)) })),
-    ...data.zones.filter(z => sel(z.id)).map(z => updateEntity('zones', z.id, { polygon: z.polygon.map(p => add(p, d)) })),
-    ...data.walls.filter(w => sel(w.id)).map(w => updateEntity('walls', w.id, { a: add(w.a, d), b: add(w.b, d) })),
-    ...data.stairs.filter(s => sel(s.id)).map(s => updateEntity('stairs', s.id, { x: s.x + d[0], y: s.y + d[1] })),
-    ...data.items.filter(i => sel(i.id)).map(i => updateEntity('items', i.id, { x: i.x + d[0], y: i.y + d[1] }))
-  ]
-  return cmds.length ? batch(label, cmds) : null
-}
-
 function cancelDrag() {
   if (!drag) return
   if (drag.type === 'move') {
@@ -157,24 +146,6 @@ function cancelDrag() {
   else if (drag.type === 'opening') preview('openings', drag.orig.id, { host: drag.orig.host, along: drag.orig.along })
   else if (drag.type === 'rotate') previewRotate(0, drag.origin, drag.prevSnapshot)
   drag = null
-}
-
-function inBox(id: string, lo: Vec2, hi: Vec2) {
-  const inside = (p: Vec2) => p[0] >= lo[0] && p[0] <= hi[0] && p[1] >= lo[1] && p[1] <= hi[1]
-  const d = store.data!
-  const r = d.rooms.find(r => r.id === id)
-  if (r) return r.polygon.every(inside)
-  const w = d.walls.find(w => w.id === id)
-  if (w) return inside(w.a) && inside(w.b)
-  const z = d.zones.find(z => z.id === id)
-  if (z) return z.polygon.every(inside)
-  const it = d.items.find(i => i.id === id)
-  if (it) return inside([it.x, it.y])
-  const s = d.stairs.find(s => s.id === id)
-  if (s) return toPlan(s, solve(s.kind, s.params, stairRise(d, s.floorId, store.settings.slab)).footprint).every(inside)
-  const o = d.openings.find(o => o.id === id)
-  const c = o && openingPoint(d, o)
-  return !!c && inside(c)
 }
 
 registerTool({
@@ -316,14 +287,12 @@ registerTool({
     }
     if (!d) return
     if (d.type === 'box') {
-      const { min, max } = bbox([d.start, d.end])
-      const d2 = store.data!
-      const ids = [...d2.rooms, ...d2.walls, ...d2.openings, ...d2.stairs, ...d2.zones, ...d2.items].filter(x => x.floorId === store.activeFloorId && inBox(x.id, min, max)).map(x => x.id)
-      store.selection = e.shift ? [...new Set([...store.selection, ...ids])] : ids
+      store.selection=boxSelection(d.start,d.end,e.shift)
     } else if (d.type === 'rotate') {
       if (d.currentDeg !== 0) {
         const cmd = rotateSelectionCmd(d.currentDeg, d.origin, d.prevSnapshot)
         if (cmd) execute(cmd)
+        else previewRotate(0, d.origin, d.prevSnapshot)
       } else {
         previewRotate(0, d.origin, d.prevSnapshot)
       }
@@ -371,7 +340,8 @@ registerTool({
     if (drag || e.ctrlKey || e.metaKey || e.altKey) return false
     if (e.key.toLowerCase() === 'r' && store.selection.length) {
       const step = e.shiftKey ? -15 : 15
-      rotateSelection(step)
+      if (canRotateSelection()) rotateSelection(step)
+      else notify('Select the host to rotate an opening.')
       return true
     }
     const arrows: Record<string, Vec2> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }
@@ -436,6 +406,8 @@ registerTool({
   },
   hint: () =>
     store.selection.length
-      ? 'Drag to move · R / Shift+R rotates 15° · drag top handle to rotate · Delete removes'
+      ? canRotateSelection()
+        ? 'Drag to move · R / Shift+R rotates 15° · drag top handle to rotate · Delete removes'
+        : 'Rotate the host · Edit door hinge and swing in the Inspector'
       : 'Click to select · Shift adds · drag empty space to box-select · drag to move'
 })

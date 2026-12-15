@@ -16,7 +16,7 @@ export const catalogState = reactive({ version: 0 })
 export function search(q: string, list: CatalogItem[] = CATALOG) {
   const s = q.trim().toLowerCase()
   if (!s) return list
-  return list.filter(i => i.name.toLowerCase().includes(s) || i.tags.some(t => t.includes(s)) || i.category.includes(s))
+  return list.filter(i => i.name.toLowerCase().includes(s) || i.id.replaceAll('-', ' ').includes(s) || i.tags.some(t => t.includes(s)) || i.category.includes(s))
 }
 
 export function variantOf(item: CatalogItem, variant: string | null) {

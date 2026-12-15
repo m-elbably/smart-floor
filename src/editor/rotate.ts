@@ -1,18 +1,19 @@
 import type { Vec2, Room, Wall, Item, Stair, Zone, Opening } from '@/types'
 import { store } from './store'
 import { execute, updateEntity, batch, preview, type Command } from './commands'
-import { bbox, lerp } from './geometry'
+import { add, bbox, lerp } from './geometry'
 import { itemFootprint } from '@/catalog'
 
 export function rotatePoint(p: Vec2, origin: Vec2, deg: number): Vec2 {
   const rad = (deg * Math.PI) / 180
-  const cos = Math.cos(rad)
-  const sin = Math.sin(rad)
+  const quarter = deg % 90 === 0
+  const cos = quarter ? Math.round(Math.cos(rad)) : Math.cos(rad)
+  const sin = quarter ? Math.round(Math.sin(rad)) : Math.sin(rad)
   const dx = p[0] - origin[0]
   const dy = p[1] - origin[1]
   return [
-    Math.round((origin[0] + dx * cos - dy * sin) * 1000) / 1000,
-    Math.round((origin[1] + dx * sin + dy * cos) * 1000) / 1000
+    origin[0] + dx * cos - dy * sin,
+    origin[1] + dx * sin + dy * cos
   ]
 }
 
@@ -79,13 +80,19 @@ export function getSelectionOrigin(): Vec2 | null {
   return [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2]
 }
 
+export function canRotateSelection() {
+  const { rooms, walls, stairs, zones, items, openings } = getSelectedEntities()
+  if (!rooms.length && !walls.length && !stairs.length && !zones.length && !items.length) return false
+  return openings.every(o => store.selection.includes('roomId' in o.host ? o.host.roomId : o.host.wallId))
+}
+
 export function previewRotate(
   deg: number,
   origin?: Vec2,
   snapshot?: Map<string, Record<string, unknown>>
 ) {
   const o = origin ?? getSelectionOrigin()
-  if (!o) return
+  if (!o || !canRotateSelection()) return
   const { rooms, walls, items, stairs, zones } = getSelectedEntities()
   for (const r of rooms) {
     const basePoly = (snapshot?.get(r.id)?.polygon as Vec2[]) ?? r.polygon
@@ -128,43 +135,11 @@ export function rotateSelectionCmd(
   prevSnapshot?: Map<string, Record<string, unknown>>
 ): Command | null {
   const o = origin ?? getSelectionOrigin()
-  const { rooms, walls, items, stairs, zones, openings } = getSelectedEntities()
+  const { rooms, walls, items, stairs, zones } = getSelectedEntities()
   const cmds: Command[] = []
 
-  // If only openings are selected: flip door hinge/swing
-  if (
-    openings.length > 0 &&
-    rooms.length === 0 &&
-    walls.length === 0 &&
-    items.length === 0 &&
-    stairs.length === 0 &&
-    zones.length === 0
-  ) {
-    const FLIPS = [
-      { hinge: 'left', swing: 'in' },
-      { hinge: 'right', swing: 'in' },
-      { hinge: 'right', swing: 'out' },
-      { hinge: 'left', swing: 'out' }
-    ]
-    for (const op of openings) {
-      if (op.kind === 'door') {
-        const curHinge = (op.props as Record<string, string>)?.hinge ?? 'left'
-        const curSwing = (op.props as Record<string, string>)?.swing ?? 'in'
-        const idx = FLIPS.findIndex(f => f.hinge === curHinge && f.swing === curSwing)
-        const next = FLIPS[(((idx + (deg > 0 ? 1 : -1)) % FLIPS.length) + FLIPS.length) % FLIPS.length]
-        cmds.push(
-          updateEntity(
-            'openings',
-            op.id,
-            { props: { ...op.props, ...next } },
-            { props: op.props },
-            'Flip door'
-          )
-        )
-      }
-    }
-    return cmds.length ? (cmds.length === 1 ? cmds[0] : batch('Flip doors', cmds)) : null
-  }
+  // Hosted openings follow their wall. Hinge and swing are explicit Inspector properties.
+  if (!Number.isFinite(deg) || deg % 360 === 0 || !canRotateSelection()) return null
 
   if (!o) return null
 
@@ -229,4 +204,17 @@ export function rotateSelectionCmd(
 export function rotateSelection(deg: number, origin?: Vec2) {
   const cmd = rotateSelectionCmd(deg, origin)
   if (cmd) execute(cmd)
+}
+
+export function translateSelection(d: Vec2, label: string): Command | null {
+  const data = store.data!
+  const sel = (id: string) => store.selection.includes(id)
+  const cmds: Command[] = [
+    ...data.rooms.filter(r => sel(r.id)).map(r => updateEntity('rooms', r.id, { polygon: r.polygon.map(p => add(p, d)) })),
+    ...data.zones.filter(z => sel(z.id)).map(z => updateEntity('zones', z.id, { polygon: z.polygon.map(p => add(p, d)) })),
+    ...data.walls.filter(w => sel(w.id)).map(w => updateEntity('walls', w.id, { a: add(w.a, d), b: add(w.b, d) })),
+    ...data.stairs.filter(s => sel(s.id)).map(s => updateEntity('stairs', s.id, { x: s.x + d[0], y: s.y + d[1] })),
+    ...data.items.filter(i => sel(i.id)).map(i => updateEntity('items', i.id, { x: i.x + d[0], y: i.y + d[1] }))
+  ]
+  return cmds.length ? batch(label, cmds) : null
 }

@@ -1,14 +1,17 @@
 <script setup lang="ts">
+import { transferAction } from '@/ai/conversation/session'
+import { watch as watchTransfer } from 'vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { store, activeFloor, saveSettings } from '@/editor/store'
+import {fitSelection,setTool} from '@/editor/tools'
 import { format } from '@/editor/units'
 import TopBar from './TopBar.vue'
 import FloorsModal from './FloorsModal.vue'
 import Viewport from './Viewport.vue'
 import Toolbar from './Toolbar.vue'
-import CatalogPanel from './CatalogPanel.vue'
+
 import ToolOptions from './ToolOptions.vue'
-import Inspector from './Inspector.vue'
+
 import CommandPalette from './CommandPalette.vue'
 import HelpModal from './HelpModal.vue'
 import ConfirmModal from './ConfirmModal.vue'
@@ -45,8 +48,10 @@ const visibilityItems = [
   { label: 'All floors', value: 'all', icon: 'i-lucide-layers-3' }
 ]
 const presetItems = computed(() => [
+  visibilityItems.map(item=>({label:item.label,icon:item.icon,onSelect:()=>store.floorVisibility=item.value as typeof store.floorVisibility})),
   [
     { type: 'label' as const, label: 'Camera' },
+    { label:'Fit selection',disabled:!store.selection.length,onSelect:fitSelection },
     { label: 'Top', icon: 'i-lucide-arrow-down-to-dot', onSelect: () => viewport.value?.preset('top') },
     { label: 'Front', icon: 'i-lucide-arrow-right-to-line', onSelect: () => viewport.value?.preset('front') },
     { label: 'Isometric', icon: 'i-lucide-box', onSelect: () => viewport.value?.preset('iso') }
@@ -59,6 +64,12 @@ const presetItems = computed(() => [
 
 const saveLabel = { saved: 'Saved', dirty: 'Unsaved', saving: 'Saving…', error: 'Save failed' } as const
 const saveIcon = { saved: 'i-lucide-check', dirty: 'i-lucide-circle-dot', saving: 'i-lucide-loader', error: 'i-lucide-triangle-alert' } as const
+watchTransfer(transferAction,event=>{
+  if(!event)return
+  const {key}=event
+  if(key==='walk')store.view='walk'
+  if(key==='measure')setTool('measure')
+},{flush:'sync'})
 </script>
 
 <template>
@@ -67,10 +78,10 @@ const saveIcon = { saved: 'i-lucide-check', dirty: 'i-lucide-circle-dot', saving
 
     <div class="flex-1 flex min-h-0">
     <Toolbar />
-    <CatalogPanel v-if="store.catalogOpen" />
+
     <main class="flex-1 relative min-h-0 min-w-0">
       <Viewport ref="viewport" />
-      <div class="absolute top-3 left-3">
+      <div class="absolute top-3 left-3 options">
         <ToolOptions v-if="store.view !== 'walk'" />
       </div>
       <!-- Walk mode hint -->
@@ -84,13 +95,13 @@ const saveIcon = { saved: 'i-lucide-check', dirty: 'i-lucide-circle-dot', saving
         <span v-else>Click the view to look around · WASD move · Esc exit</span>
       </div>
       <div class="absolute top-3 right-3 flex gap-2">
-        <USelect
+        <div class="floor-picker"><USelect
           v-model="store.floorVisibility"
           :items="visibilityItems"
           :icon="visibilityItems.find(i => i.value === store.floorVisibility)?.icon"
           class="w-48"
           aria-label="Floor visibility"
-        />
+        /></div>
         <UTooltip text="2D plan · 3D · Walk through" :kbds="['Tab']">
           <UFieldGroup>
             <UButton
@@ -113,10 +124,10 @@ const saveIcon = { saved: 'i-lucide-check', dirty: 'i-lucide-circle-dot', saving
         </UDropdownMenu>
       </div>
     </main>
-    <Inspector />
+
     </div>
 
-    <footer class="flex items-center gap-4 px-3 h-7 text-xs text-muted border-t border-default bg-default">
+    <footer class="flex items-center gap-2 whitespace-nowrap px-3 h-7 text-xs text-muted border-t border-default bg-default">
       <span>{{ store.settings.units === 'metric' ? 'Metric' : 'Imperial' }}</span>
       <span>Grid {{ format(store.settings.grid, store.settings.units) }}</span>
       <span v-if="activeFloor">{{ activeFloor.name }} · {{ format(activeFloor.elevation, store.settings.units) }}</span>
@@ -144,3 +155,7 @@ const saveIcon = { saved: 'i-lucide-check', dirty: 'i-lucide-circle-dot', saving
     <SaveTemplateModal />
   </div>
 </template>
+
+<style scoped>
+@container (max-width: 960px){.floor-picker{display:none!important}.options{top:3.5rem}}
+</style>

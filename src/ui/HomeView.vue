@@ -1,7 +1,15 @@
 <script setup lang="ts">
+import { validName,validDescription } from '@/editor/names'
+import { transferAction } from '@/ai/conversation/session'
+import { watch as watchTransfer } from 'vue'
+import {busy,proposal,cancel} from '@/ai/conversation/session'
+import {visible,toggleNav,panels,chat} from './workspace/workspace'
+import { activeId, current, guarded, navigate, projectDeleted, threads } from '@/ai/conversation/session'
+import { associate } from '@/db/conversations'
+import { useDb } from '@/db/sqlite'
 import { computed, ref } from 'vue'
 import type { Project } from '@/types'
-import { store, createProject, updateProject, duplicateProject, deleteProject, openProject, refreshProjects } from '@/editor/store'
+import { store, createProject, updateProject, duplicateProject, deleteProject, refreshProjects } from '@/editor/store'
 import { openFile } from '@/export/files'
 import { importProject } from '@/export/project'
 
@@ -26,7 +34,7 @@ async function importFile() {
     const ids = await importProject(f.bytes)
     refreshProjects()
     toast.add({ title: `Imported ${f.name}`, icon: 'i-lucide-check' })
-    if (ids[0]) openProject(ids[0])
+    if (ids[0]) navigate(ids[0])
   } catch (e) {
     console.error(e)
     toast.add({ title: 'That file could not be imported', description: (e as Error).message, color: 'error', icon: 'i-lucide-triangle-alert' })
@@ -34,21 +42,27 @@ async function importFile() {
 }
 
 // A furnished example to explore before drawing your own; imported as an ordinary, editable copy.
+let openingSample=false
 async function openSample() {
+  if(openingSample)return
+  openingSample=true
   try {
     const res = await fetch('./sample.smartfloor')
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const [id] = await importProject(new Uint8Array(await res.arrayBuffer()))
     refreshProjects()
-    if (id) openProject(id)
+    if (id) navigate(id)
   } catch (e) {
     console.error(e)
     toast.add({ title: 'The sample could not be opened', description: (e as Error).message, color: 'error', icon: 'i-lucide-triangle-alert' })
-  }
+  } finally { openingSample=false }
 }
 
 const emit = defineEmits<{ settings: [] }>()
 const search = ref('')
+const link = ref(false)
+const counts = computed(() => threads.value.filter(t=>t.projectId===toDelete.value?.id))
+defineExpose({ openForm })
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   return q ? store.projects.filter(p => p.name.toLowerCase().includes(q)) : store.projects
@@ -59,25 +73,33 @@ const form = ref<{ open: boolean; id: string | null; name: string; description: 
   open: false, id: null, name: '', description: ''
 })
 function openForm(p?: Project) {
+  link.value = false
   form.value = { open: true, id: p?.id ?? null, name: p?.name ?? '', description: p?.description ?? '' }
 }
 function submitForm() {
   const name = form.value.name.trim()
-  if (!name) return
+  if (!validName(name) || !validDescription(form.value.description)) return
   if (form.value.id) updateProject(form.value.id, { name, description: form.value.description })
-  else openProject(createProject(name, form.value.description).id)
+  else guarded(() => {
+    const attach = link.value && activeId.value
+    const project = createProject(name, form.value.description, attach ? p => associate(useDb(),attach,p.id) : undefined)
+    navigate(project.id, attach || undefined)
+  })
   form.value.open = false
 }
 
 const toDelete = ref<Project | null>(null)
 function confirmDelete() {
-  if (toDelete.value) deleteProject(toDelete.value.id)
+  if (toDelete.value) {
+    const id = toDelete.value.id
+    guarded(() => { deleteProject(id); projectDeleted(id) })
+  }
   toDelete.value = null
 }
 
 const menu = (p: Project) => [
   [
-    { label: 'Open', icon: 'i-lucide-folder-open', onSelect: () => openProject(p.id) },
+    { label: 'Open', icon: 'i-lucide-folder-open', onSelect: () => navigate(p.id) },
     { label: 'Rename', icon: 'i-lucide-pencil', onSelect: () => openForm(p) },
     { label: 'Duplicate', icon: 'i-lucide-copy', onSelect: () => duplicateProject(p.id) }
   ],
@@ -91,21 +113,36 @@ function ago(ts: number) {
     if (Math.abs(s) >= sec) return rtf.format(Math.round(s / sec), unit)
   return 'just now'
 }
+watchTransfer(transferAction,event=>{
+  if(!event)return
+  const {key}=event
+  if(key==='settings')emit('settings')
+  if(key==='import project')void importFile()
+  if(key==='open sample')void openSample()
+  if(key==='new project')openForm()
+  const project=store.projects.find(p=>p.id===event.project)
+  if(project&&key==='delete project')toDelete.value=project
+  if(project&&key==='duplicate project')duplicateProject(project.id)
+},{flush:'sync'})
 </script>
 
 <template>
   <div class="h-full flex flex-col">
-    <header class="flex items-center gap-3 px-6 py-4 border-b border-default">
-      <img :src="'./icon.png'" alt="" class="size-7" />
-      <h1 class="text-xl font-semibold">Smart Floor</h1>
+    <header class="flex items-center gap-3 px-4 h-14 border-b border-default">
+      <UButton v-if="!visible" aria-label="Show projects" icon="i-lucide-panel-left-open" color="neutral" variant="ghost" @click="toggleNav"/>
+
+      <h1 class="text-xl font-semibold">Projects</h1>
       <div class="flex-1" />
-      <UInput v-model="search" icon="i-lucide-search" placeholder="Search projects" class="w-64" />
+      <UInput v-model="search" icon="i-lucide-search" placeholder="Search projects" aria-label="Search projects" class="min-w-0 max-w-48 flex-auto" />
+      <UButton v-if="panels.closed" icon="i-lucide-sparkles" :label="proposal?'Review':undefined" aria-label="Assistant" variant="soft" @click="chat"/>
+      <UButton v-if="panels.closed&&busy&&!proposal" aria-label="Stop" icon="i-lucide-square" color="error" variant="soft" @click="cancel"/>
       <UButton icon="i-lucide-settings" color="neutral" variant="ghost" aria-label="Settings" @click="emit('settings')" />
       <UButton icon="i-lucide-file-up" label="Import" color="neutral" variant="outline" @click="importFile" />
       <UButton icon="i-lucide-plus" label="New project" @click="openForm()" />
     </header>
 
     <main class="flex-1 overflow-auto p-6">
+      <p v-if="store.saveState==='error'" class="text-error" role="alert">Save failed. Changes may be in memory only.</p>
       <UEmpty
         v-if="!store.projects.length"
         icon="i-lucide-house-plus"
@@ -125,7 +162,7 @@ function ago(ts: number) {
           :key="p.id"
           class="group cursor-pointer transition hover:ring-2 hover:ring-primary hover:-translate-y-0.5"
           :ui="{ body: 'p-0 sm:p-0' }"
-          @click="openProject(p.id)"
+          @click="navigate(p.id)"
         >
           <img v-if="p.thumbnail" :src="thumbUrl(p)" alt="" class="aspect-video w-full object-cover rounded-t-lg bg-elevated" />
           <div v-else class="aspect-video bg-gradient-to-br from-primary/15 to-elevated grid place-items-center rounded-t-lg">
@@ -148,24 +185,26 @@ function ago(ts: number) {
       <template #body>
         <form id="project-form" class="flex flex-col gap-4" @submit.prevent="submitForm">
           <UFormField label="Name" required>
-            <UInput v-model="form.name" autofocus placeholder="My house" class="w-full" />
+            <UInput v-model="form.name" :maxlength="160" autofocus placeholder="My house" class="w-full" />
           </UFormField>
           <UFormField label="Description">
-            <UTextarea v-model="form.description" :rows="2" class="w-full" />
+            <UTextarea v-model="form.description" :maxlength="2000" :rows="2" class="w-full" />
           </UFormField>
+          <UCheckbox v-if="!form.id && current && !current.archivedAt" v-model="link" :label="'Link this conversation · '+current.title" />
         </form>
       </template>
       <template #footer>
         <div class="flex justify-end gap-2 w-full">
           <UButton label="Cancel" color="neutral" variant="ghost" @click="form.open = false" />
-          <UButton type="submit" form="project-form" :label="form.id ? 'Save' : 'Create'" :disabled="!form.name.trim()" />
+          <span v-if="(form.name && !validName(form.name.trim())) || !validDescription(form.description)" role="alert">Use a single line without control characters.</span>
+          <UButton type="submit" form="project-form" :label="form.id ? 'Save' : 'Create'" :disabled="!validName(form.name.trim()) || !validDescription(form.description)" />
         </div>
       </template>
     </UModal>
 
     <UModal :open="!!toDelete" title="Delete project?" @update:open="v => !v && (toDelete = null)">
       <template #body>
-        <p>“{{ toDelete?.name }}” and all its floors, rooms and furniture will be deleted. This cannot be undone.</p>
+        <p>“{{ toDelete?.name }}” and all its floors, rooms and furniture will be deleted. This also deletes {{ counts.filter(t=>!t.archivedAt).length }} active and {{ counts.filter(t=>t.archivedAt).length }} archived conversations. Backups may retain copies. This cannot be undone.</p>
       </template>
       <template #footer>
         <div class="flex justify-end gap-2 w-full">

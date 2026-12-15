@@ -1,4 +1,5 @@
 // .smartfloor project files: a standalone SQLite database holding one project (FR-113).
+import { readProjects } from './validateProject'
 import * as repo from '@/db/repo'
 import { newDatabase, useDb, scheduleSave } from '@/db/sqlite'
 
@@ -18,22 +19,22 @@ export async function exportProject(projectId: string): Promise<Uint8Array> {
 
 /** Import every project in a .smartfloor file with fresh ids. Returns the new project ids. */
 export async function importProject(bytes: Uint8Array): Promise<string[]> {
+  if (!bytes.length || bytes.length > 64 * 1024 * 1024) throw Error('Invalid project file size.')
   const src = await newDatabase(bytes)
   const ids: string[] = []
   try {
-    src.exec('PRAGMA integrity_check')
-    repo.migrate(src) // older files come up to the current schema
-    const main = useDb()
-    for (const p of repo.listProjects(src)) {
-      const full = repo.loadProject(src, p.id)!
-      const { project, ...rest } = full
+    const copies = readProjects(src).map(({ project, ...rest }) => {
       const { data } = repo.remapIds(rest)
       const now = Date.now()
       const copy = { ...project, id: crypto.randomUUID(), createdAt: now, updatedAt: now }
       for (const f of data.floors) f.projectId = copy.id
-      repo.tx(main, () => repo.insertProjectData(main, { project: copy, ...data }))
       ids.push(copy.id)
-    }
+      return { project: copy, ...data }
+    })
+    const main = useDb()
+    repo.tx(main, () => {
+      for (const copy of copies) repo.insertProjectData(main, copy)
+    })
   } finally {
     src.close()
   }

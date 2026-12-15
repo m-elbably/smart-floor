@@ -94,10 +94,16 @@ export function attachWalk(vp: Viewport) {
     store.walkLocked = false
     if (active) store.view = '3d' // Esc releases the mouse and leaves walk mode
   })
-  const onClick = () => active && !controls.isLocked && controls.lock()
+  // WebKit may omit pointer lock. Chromium may reject it asynchronously.
+  function onClick() {
+    if (!active || controls.isLocked) return
+    try {
+      vp.canvas.requestPointerLock?.()?.catch(() => { /* Wait for a canvas click. */ })
+    } catch { /* Older webviews require a user gesture. */ }
+  }
   vp.canvas.addEventListener('click', onClick)
 
-  const typing = (e: KeyboardEvent) => !!(e.target as HTMLElement).closest('input, textarea, [contenteditable]')
+  const typing = (e: KeyboardEvent) => !!(e.target as HTMLElement).closest('input, textarea, [data-dock], [role=dialog], [role=menu], [role=listbox], [contenteditable]')
   const onDown = (e: KeyboardEvent) => {
     if (!active || typing(e)) return
     if (MOVE[e.code] || e.code.startsWith('Shift')) (keys.add(e.code), e.preventDefault())
@@ -153,11 +159,7 @@ export function attachWalk(vp: Viewport) {
     place()
     cam.lookAt(look[0], cam.position.y, -look[1])
     last = 0
-    try {
-      controls.lock()
-    } catch {
-      /* needs a click; the overlay says so */
-    }
+    onClick()
     vp.animate(step)
   }
   function stop() {

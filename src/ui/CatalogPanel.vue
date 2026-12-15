@@ -69,7 +69,7 @@ function closeCatalog() {
 </script>
 
 <template>
-  <aside class="w-64 shrink-0 flex flex-col border-r border-default bg-default min-h-0" aria-label="Furniture catalog">
+  <aside class="w-full flex-1 flex flex-col border-r border-default bg-default min-h-0" aria-label="Furniture catalog">
     <header class="flex items-center justify-between px-3 h-11 border-b border-default">
       <h2 class="font-semibold text-highlighted">Furniture</h2>
       <UButton icon="i-lucide-x" color="neutral" variant="ghost" size="sm" aria-label="Close catalog" @click="closeCatalog" />

@@ -7,7 +7,7 @@ const SQL = await initSqlJs()
 const db = new SQL.Database()
 repo.migrate(db)
 repo.migrate(db) // idempotent
-assert.equal(db.exec('PRAGMA user_version')[0].values[0][0], 1)
+assert.equal(db.exec('PRAGMA user_version')[0].values[0][0], 2)
 
 const now = Date.now()
 const project: Project = { id: 'p1', name: 'House', description: '', thumbnail: null, site: null, createdAt: now, updatedAt: now }

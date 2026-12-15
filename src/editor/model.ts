@@ -174,6 +174,30 @@ export function doorLeaves(o: Pick<Opening, 'preset' | 'props'>, w: Pick<WallVie
   return [hingeStart ? { hinge: face(at(from)), toward: dir, into, width } : { hinge: face(at(to)), toward: scale(dir, -1), into, width }]
 }
 
+export interface OpeningReview {
+  arcs: Vec2[][]
+  wallHeight: number
+  width: number
+  height: number
+  sill: number
+  kind: Opening['kind']
+}
+
+export function openingSegment({wall, center}: NonNullable<ReturnType<typeof openingOnWall>>, width: number) {
+  const dir = norm(sub(wall.b, wall.a))
+  return [-1, 1].map(side => add(wall.a, scale(dir, center + side * width / 2)))
+}
+
+export function openingReview(data: ProjectData, o: Opening, on: NonNullable<ReturnType<typeof openingOnWall>>): OpeningReview {
+  const { wall, center } = on
+  const { width, height, sill, kind } = o
+  const frame = openingFrame(...hostLine(data, o.host)!, wall)
+  const leaves = kind === 'door'
+    ? doorLeaves(o, wall, center - width / 2, center + width / 2, frame.inward, frame.hingeAtStart)
+    : []
+  return { arcs: leaves.map(leaf => [...swingArc(leaf), leaf.hinge]), wallHeight: wall.height, width, height, sill, kind }
+}
+
 /** Quarter-arc points of a door swing (closed → open). */
 export const swingArc = (l: DoorLeaf, n = 16): Vec2[] =>
   Array.from({ length: n + 1 }, (_, i) => {
@@ -213,4 +237,58 @@ export function wallDimensions(data: ProjectData, floorId: string, s: { wallInte
     })
   }
   return out
+}
+
+export class SplitOpening extends Error {}
+
+function clipped(on: NonNullable<ReturnType<typeof openingOnWall>>, width: number) {
+  return on.center < width / 2 - EPS || on.center + width / 2 > dist(on.wall.a, on.wall.b) + EPS
+}
+
+const splitMessage = 'Fit the opening within one wall piece.'
+
+// A new neighbour can split the original wall without changing its host IDs.
+export function protectCutouts(data: ProjectData, rooms: Room[], settings: Parameters<typeof floorWalls>[2]) {
+  if (!rooms.length) return
+  const floorId = rooms[0].floorId
+  const openings = data.openings.filter(o => o.floorId === floorId && 'roomId' in o.host)
+  if (!openings.length) return
+  const next = { ...data, rooms: [...data.rooms, ...rooms] }
+  const walls = floorWalls(next, floorId, settings)
+  for (const o of openings) {
+    const on = openingOnWall(next, o, walls)
+    if (!on || !clipped(on, o.width)) continue
+    const prior = openingOnWall(data, o, floorWalls(data, floorId, settings))
+    if (prior && !clipped(prior, o.width)) throw new SplitOpening(splitMessage)
+  }
+}
+
+export function checkOpening(data:ProjectData,floorId:string,walls:WallView[],host:OpeningHost,along:number,width:number,L:number,ignoreId?:string) {
+  const fit = fitAlong(along, width, L)
+  if (fit === null) return { host, along, valid: false, why: 'Wall too short' }
+  const me = openingOnWall(data, { host, along: fit }, walls)
+  // The renderer cuts one derived piece, even when the original edge is longer.
+  if (me && clipped(me, width)) return { host, along: fit, valid: false, why: splitMessage }
+  const clash = data.openings.some(o => {
+    if (o.id === ignoreId || o.floorId !== floorId) return false
+    const on = openingOnWall(data, o, walls)
+    return on && me && on.wall.key === me.wall.key && Math.abs(on.center - me.center) < (o.width + width) / 2 + OPENING_MARGIN
+  })
+  return { host, along: fit, valid: !clash, why: clash ? 'Overlaps another opening' : undefined }
+}
+
+/** Shared by drawing, Inspector, paste, transfer and detached previews. */
+export function assertOpeningFits(d: ProjectData, o: Opening, settings: Parameters<typeof floorWalls>[2]) {
+  const target = 'roomId' in o.host ? o.host.roomId : o.host.wallId
+  const owner = ('roomId' in o.host ? d.rooms : d.walls).find(row => row.id === target)
+  if (!owner || owner.floorId !== o.floorId || owner.kind === 'outdoor' || owner.kind === 'fence' ||
+      ![o.width, o.height, o.sill, o.along].every(Number.isFinite) ||
+      o.width < .3 || o.width > 6 || o.height < .3 || o.height > 4 || o.sill < 0 || o.sill > 3 ||
+      (o.kind === 'door' && o.sill !== 0)) throw Error('Check the opening host and dimensions.')
+  const host = hostLine(d, o.host)
+  const walls = floorWalls(d, o.floorId, settings)
+  const on = openingOnWall(d, o, walls)
+  if (!host || !on || o.height + o.sill > Math.min(on.wall.height, d.floors.find(f => f.id === o.floorId)!.height)) throw Error('The opening needs a compatible host and height.')
+  const fit = checkOpening(d, o.floorId, walls, o.host, o.along, o.width, dist(...host), o.id)
+  if (!fit.valid || fit.along !== o.along) throw Error(fit.why ?? 'Move the center away from the end of the wall.')
 }

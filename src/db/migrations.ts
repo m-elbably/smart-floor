@@ -98,5 +98,24 @@ export const migrations: string[] = [
   CREATE INDEX idxStairsFloor ON stairs(floorId);
   CREATE INDEX idxZonesFloor ON zones(floorId);
   CREATE INDEX idxItemsFloor ON items(floorId);
+  `,
+  `
+  CREATE TABLE conversations (
+    id TEXT PRIMARY KEY NOT NULL,
+    projectId TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+    createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, archivedAt INTEGER
+  );
+  CREATE INDEX conversationActivity ON conversations(projectId, archivedAt, updatedAt DESC);
+  CREATE TABLE conversationMessages (
+    id TEXT PRIMARY KEY NOT NULL,
+    conversationId TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    turnId TEXT NOT NULL, seq INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('user','assistant','activity','proposal','receipt','error')),
+    body TEXT NOT NULL, createdAt INTEGER NOT NULL,
+    provider TEXT, model TEXT, details TEXT,
+    UNIQUE(conversationId, seq)
+  );
+  CREATE INDEX conversationTurn ON conversationMessages(conversationId, turnId, seq);
   `
 ]

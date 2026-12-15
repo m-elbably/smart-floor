@@ -16,10 +16,19 @@ Open an issue and include:
 1. Fork the repository and create a branch.
 2. Set up the project as described in [Development](README.md#development).
 3. Keep the change focused. Match the style of the surrounding code: small modules, plain functions, few comments that explain *why*.
-4. If you change logic in `src/editor`, `src/db` or `src/export`, add or extend the `*.check.ts` file next to it. These are plain `assert` scripts with no test framework. `npm run check` runs all of them.
+4. If you change logic in `src/editor`, `src/db`, `src/export` or `src/ai`, add or extend the `*.check.ts` file next to it. These are plain `assert` scripts with no test framework. `npm run check` runs all of them.
 5. Run `npm run check` and open a pull request that describes the change. Add a screenshot if the UI changed.
 
 The specs in [`specs/`](specs/) describe the intended behaviour and give IDs (`FR-…`) to the requirements. The code refers to those IDs, so cite them when they apply.
+
+## Working on the assistant
+
+Read the [module boundaries](specs/ai/architecture.md#module-boundaries) and the [privacy guide](docs/privacy.md). Use a disposable project. Remove keys, personal floor plans, chat text and local paths from logs, screenshots and bug reports. Report sensitive vulnerabilities privately to the maintainers.
+
+- Run `npm run check` and `npx tsx scripts/run-conversations.ts`. For form changes run `npx tsx scripts/run-surfaces.ts` too. These default to deterministic fixtures and need no provider credentials.
+- Test manual editing offline. For design changes, exercise rejection, stale previews, approval, undo and redo. For persistence changes, verify reopening in the desktop app using isolated data. Check both themes at 1400 × 900 and 1024 × 640 for workspace changes.
+- Describe what you actually ran, including platform and any skipped coverage. Keep [live model results](specs/ai/evaluation.md) separate from mocks. Never require a paid key for regression checks.
+- Update the relevant guide or spec with behavior changes. Keep local captures, review notes and development logs in the ignored `.local/` directory. Check the staged diff before submitting.
 
 ## Adding a catalog item
 

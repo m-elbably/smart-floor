@@ -15,6 +15,7 @@ import '@/editor/tools/stair'
 import '@/editor/tools/zone'
 import '@/editor/tools/item'
 import '@/editor/tools/measure'
+import { guarded } from '@/ai/conversation/session'
 import { handleKey } from '@/editor/shortcuts'
 
 const el = ref<HTMLElement>()
@@ -28,14 +29,29 @@ defineExpose({
 })
 
 // Keys act unless the user is typing or inside a modal/menu.
-const free = (e: KeyboardEvent) => !(e.target as HTMLElement).closest('input, textarea, select, [contenteditable], [role=dialog], [role=menu], [role=listbox]')
+const free = (e: KeyboardEvent) => !(e.target as HTMLElement).closest('input, textarea, select, [contenteditable], [role=dialog], [role=menu], [role=listbox], [data-dock]')
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }
 
+// Side panels can stop bubbling Escape. Leave Walk before dock key handlers,
+// while giving dialogs, menus and open comboboxes their own Escape.
+function leaveWalk(e: KeyboardEvent) {
+  if (e.defaultPrevented || e.key !== 'Escape' || store.view !== 'walk' || e.isComposing) return
+  if ((e.target as HTMLElement).closest('[role=dialog], [role=menu], [role=listbox], [aria-expanded=true][role=combobox]') ||
+    document.querySelector('[role=dialog], [role=menu], [role=listbox]')) return
+  e.preventDefault()
+  e.stopPropagation()
+  store.view = '3d'
+}
 function onKeyDown(e: KeyboardEvent) {
-  if (!vp || !free(e)) return
+  if (e.defaultPrevented || !vp || !free(e)) return
   if (store.view === 'walk') {
     // walk.ts owns movement keys; only view switching and Esc get through
     if (e.key === 'Tab' || e.key === 'Escape') (e.preventDefault(), handleKey(e))
+    return
+  }
+  if (['PageUp','PageDown'].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    e.preventDefault()
+    guarded(()=>handleKey(e))
     return
   }
   if (e.code === 'Space' && !(e.target as HTMLElement).closest('button, a')) {
@@ -58,8 +74,16 @@ onMounted(() => {
     return
   }
   const v = vp
+  // Frame existing designs once, after scene attachment and initial layout.
+  const initialFit = new ResizeObserver(([entry])=>{
+    if (!entry.contentRect.width || !entry.contentRect.height) return
+    initialFit.disconnect()
+    if(store.data?.rooms.length)v.fit()
+  })
+  initialFit.observe(el.value!)
+  detach.push(()=>initialFit.disconnect())
   const overlay = createOverlay(v)
-  detach = [attachScene(v), attachTools(v, overlay), attachGizmo(v), attachWalk(v)]
+  detach = [...detach,attachScene(v), attachTools(v, overlay), attachGizmo(v), attachWalk(v)]
   setThumbnailer(() => v.thumbnail())
   const timer = setInterval(maybeCaptureThumbnail, 15_000)
   detach.push(() => (clearInterval(timer), setThumbnailer(null)))
@@ -67,8 +91,10 @@ onMounted(() => {
   // Walking shows the whole building (the floor above is your ceiling, the stairwell shows the one below).
   watchEffect(() => v.setFloors(store.data?.floors ?? [], store.activeFloorId, store.view === 'walk' ? 'all' : store.floorVisibility))
   watch(() => store.view, view => v.setView(view), { immediate: true })
+  watch(()=>store.ui.focus,points=>{if(points){v.fit(points);store.ui.focus=null}},{flush:'post'})
   watch(() => store.ui.fit, () => v.fit())
   watch(() => store.dark, d => v.setTheme(d), { immediate: true })
+  window.addEventListener('keydown',leaveWalk,true)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   // Drag from the catalog: the item tool previews on dragover and places on drop.
@@ -85,6 +111,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown',leaveWalk,true)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
   detach.forEach(d => d())

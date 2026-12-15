@@ -8,7 +8,7 @@
   "type": "module",
   "scripts": {
     "postinstall": "node -e \"require('fs').copyFileSync('node_modules/sql.js/dist/sql-wasm.wasm','public/sql-wasm.wasm')\"",
-    "dev": "neu run -- --window-enable-inspector=true",
+    "dev": "node scripts/dev.mjs",
     "vite": "vite",
     "build": "node scripts/check-index.mjs && vite build && neu build --embed-resources",
     "check": "vue-tsc --noEmit && node scripts/check.mjs",

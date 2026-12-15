@@ -1,7 +1,8 @@
+import { makeWall } from '../construction'
 // Free-standing wall tool: click a chain of segments; double-click, Enter or Esc ends the chain.
-import type { Vec2, Wall } from '@/types'
+import type { Vec2 } from '@/types'
 import { COLORS } from '@/scene/overlay'
-import { store, activeFloor } from '../store'
+import { store } from '../store'
 import { execute, addEntity } from '../commands'
 import { add, dist, lerp, norm, scale, sub } from '../geometry'
 import { format } from '../units'
@@ -15,16 +16,7 @@ const entry = createEntry()
 
 function place(end: Vec2) {
   if (!start || dist(start, end) < 0.05) return
-  const wall: Wall = {
-    id: crypto.randomUUID(),
-    floorId: activeFloor.value!.id,
-    a: start,
-    b: end,
-    // Fences: thin, waist-high posts and rails.
-    thickness: fence() ? 0.05 : store.settings.wallInterior,
-    height: fence() ? 1.2 : activeFloor.value!.height,
-    kind: fence() ? 'fence' : 'wall'
-  }
+  const wall=makeWall(start,end,fence())
   execute(addEntity('walls', wall, fence() ? 'Add fence' : 'Add wall'))
   start = end
 }
