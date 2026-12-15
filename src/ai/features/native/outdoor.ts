@@ -36,6 +36,7 @@ const addZone: DesignTool = {
     return {
       label: 'Add ' + ZONE_KINDS[zone.kind].label + ' · ' + Number((+v.width * +v.length).toFixed(6)) + ' m²',
       after: v,
+      color: ZONE_KINDS[zone.kind].color,
       polygon,
       command,
       createdId: zone.id
@@ -71,7 +72,14 @@ const polygonZone: DesignTool = {
   prepare(v) {
     const polygon = outline(v.points)
     const { zone, command } = makeZone(v.kind as Zone['kind'], polygon, Number(v.depth))
-    return { label: 'Add ' + zone.kind + ' · ' + area(polygon) + ' m²', after: v, polygon, command, createdId: zone.id }
+    return {
+      label: 'Add ' + zone.kind + ' · ' + area(polygon) + ' m²',
+      after: v,
+      color: ZONE_KINDS[zone.kind].color,
+      polygon,
+      command,
+      createdId: zone.id
+    }
   }
 }
 export const outdoorTools: DesignTool[] = [
@@ -123,6 +131,7 @@ export const outdoorTools: DesignTool[] = [
         return {
           label: verb + ' ' + z.kind,
           before: z,
+          color: ZONE_KINDS[String(v.kind ?? z.kind)].color,
           polygon: 'polygon' in patch ? patch.polygon : z.polygon,
           after: verb === 'remove' ? undefined : patch,
           command: verb === 'remove' ? removeEntity('zones', z.id) : updateEntity('zones', z.id, patch)
@@ -134,7 +143,7 @@ export const outdoorTools: DesignTool[] = [
 
 export const routeOutdoor: Route = (text, { task, row }) => {
   const room = restoredTask(row)
-  if (room?.outdoorOnly || task?.operation.endsWith('_zone')) text = text.replace(/^make it /i, '')
+  if (room?.outdoorOnly || task?.operation.endsWith('_zone')) text = text.replace(/^make it (?:an? )?/i, '')
   const byKind = /^(remove|delete|edit|change|reshape) (?:the )?(\w+)(?: zone)?[.!]?$/i.exec(text)
   if (byKind && Object.hasOwn(ZONE_KINDS, byKind[2].toLowerCase())) {
     const matches = store.data!.zones.filter(here).filter((z) => z.kind === byKind[2].toLowerCase())
@@ -177,7 +186,7 @@ export const routeOutdoor: Route = (text, { task, row }) => {
     return start(spec, detail ? { [id === 'set_site' || id === 'polygon_zone' ? 'points' : 'target']: detail } : {})
   }
   const explicit =
-    /^(?:please )?(?:(?:i (?:want|need) to )?(?:add|create|draw|place) (?:a |an )?)?(grass|lawn|patio|driveway|pool|path|garden zone)(?: zone)?(?=\s|[.!]|$)(.*)$/i.exec(
+    /^(?:please )?(?:(?:i (?:want|need) to )?(?:add|create|draw|place) (?:a |an )?)?(grass|lawn|patio|driveway|pool|path|garden zone)(?: (?:zone|area))?,?(?=\s|[.!]|$)(.*)$/i.exec(
       text
     )
   if (

@@ -11,6 +11,7 @@ const SAVE_DELAY = 1000
 
 let SQL: SqlJsStatic
 let db: Database | null = null
+let opening: Promise<Database> | undefined
 let path = ''
 let timer: ReturnType<typeof setTimeout> | undefined
 let generation = 0
@@ -69,6 +70,13 @@ async function load(bytes: Uint8Array | null): Promise<Database> {
 
 /** Open (or create) the app database. Throws DbOpenError listing restorable backups when the file is corrupt. */
 export async function openDb(): Promise<Database> {
+  // Root remounts must retain the connection bound to editor commands and autosave.
+  if (db) return useDb()
+  opening ??= openConnection().finally(() => { opening = undefined })
+  return opening
+}
+
+async function openConnection(): Promise<Database> {
   SQL ??= await initSqlJs({ locateFile: () => './sql-wasm.wasm' })
   if (!isNeutralino) {
     // ponytail: plain-browser dev is in-memory only; the real app always runs inside Neutralino.

@@ -111,7 +111,7 @@ npm run check        # type check + every src/**/*.check.ts self-check
 - `npm run dev` starts its own Vite server on 127.0.0.1, preferring port 5188 and choosing another free port when needed. The launcher passes the bound URL to Neutralino, which injects its globals directly. Closing the window stops Vite. The launcher leaves `index.html` unchanged. Wait for “Smart Floor desktop workspace ready” in the console.
 - `npm run vite` runs the UI alone in a browser tab, with an in-memory database. This is handy for UI work and headless tests.
 
-`npm run check` includes deterministic provider, approval, conversation and A2UI checks. It needs no model or paid key. Run `npx tsx scripts/run-surfaces.ts` for the mock template comparison. Live comparisons are separate and use synthetic fixtures. See [evaluation](specs/ai/evaluation.md) before running them.
+`npm run check` includes deterministic provider, approval, conversation and A2UI checks. It needs no model or paid key. Run `npx tsx scripts/run-surfaces.ts` for 50 offline room form checks with zero model calls. Live comparisons are separate and use synthetic fixtures. See [evaluation](specs/ai/evaluation.md) before running them.
 
 ### Build
 

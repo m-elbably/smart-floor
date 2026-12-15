@@ -60,7 +60,7 @@ export interface Provider {
     messages: Message[],
     definitions: ToolDefinition[],
     signal: AbortSignal,
-    choice?: 'auto' | 'text'
+    choice?: 'auto' | 'text' | 'route'
   ): Promise<Reply>
 }
 
@@ -430,7 +430,7 @@ export function createProvider(settings: Settings): Provider {
     messages: Message[],
     definitions: ToolDefinition[],
     signal: AbortSignal,
-    choice?: 'auto' | 'text'
+    choice?: 'auto' | 'text' | 'route'
   ): Promise<Reply> {
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i]
@@ -448,7 +448,7 @@ export function createProvider(settings: Settings): Provider {
       }
     }
     const x: Exchange = {
-      choice,
+      choice: choice === 'route' ? 'auto' : choice,
       messages,
       tools: definitions,
       effort,
@@ -483,15 +483,13 @@ export function createProvider(settings: Settings): Provider {
       decode = readContent
     } else if (api === 'chat') {
       const local = chatPayload(model, messages, definitions)
-      body =
-        id === 'lmstudio'
-          ? local
-          : JSON.stringify({
-              ...JSON.parse(local),
-              store: false,
-              reasoning_effort: effort,
-              tool_choice: choice === 'text' && definitions.length ? 'none' : undefined
-            })
+      body = JSON.stringify({
+        ...JSON.parse(local),
+        ...(id === 'lmstudio'
+          ? { temperature: choice === 'route' ? 0 : undefined }
+          : { store: false, reasoning_effort: effort }),
+        tool_choice: choice === 'text' && definitions.length ? 'none' : undefined
+      })
     } else throw Error('Unsupported endpoint.')
     bounded(body, 65536, 'Provider request')
     const sent = bytes(body)

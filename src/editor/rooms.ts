@@ -4,6 +4,7 @@ import type { Room, Vec2 } from '@/types'
 import { store, activeFloor } from './store'
 import { execute, addEntity, batch, type Command } from './commands'
 import { assertItem, normalizeRotation } from './furniture'
+import { protectCutouts } from './model'
 import { ensureCCW, isSimple } from './geometry'
 
 export const MIN_ROOM_SIDE = 0.3
@@ -20,8 +21,7 @@ export function uniqueName(base: string) {
   }
 }
 
-/** Adds a room (plus any `more` commands, e.g. template furniture) as one undo step. */
-export function roomCommand(polygon: Vec2[], extra: Partial<Room> = {}, more: Command[] = []) {
+export function prepareRoom(polygon: Vec2[], extra: Partial<Room> = {}) {
   const room: Room = {
     id: crypto.randomUUID(),
     floorId: activeFloor.value!.id,
@@ -33,7 +33,14 @@ export function roomCommand(polygon: Vec2[], extra: Partial<Room> = {}, more: Co
     ceiling: extra.kind !== 'outdoor',
     ...extra
   }
+  protectCutouts(store.data!, [room], store.settings)
   room.name = uniqueName(extra.name ?? 'Room')
+  return room
+}
+
+/** Adds a room (plus any `more` commands, e.g. template furniture) as one undo step. */
+export function roomCommand(polygon: Vec2[], extra: Partial<Room> = {}, more: Command[] = []) {
+  const room = prepareRoom(polygon, extra)
   const add = addEntity('rooms', room, `Add ${room.name}`)
   return {room,command:more.length ? batch(`Add ${room.name}`, [add, ...more]) : add}
 }

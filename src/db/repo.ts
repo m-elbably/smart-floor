@@ -82,9 +82,18 @@ export function exportDb(db: Database): Uint8Array {
   return bytes
 }
 
-export function insert<T extends TableName>(db: Database, table: T, row: Tables[T]) {
+// Preserve drawing order across a session undo and subsequent reopen. Keep
+// SQLite positions out of document data, transfers and entity identities.
+export function entityPosition(db: Database, table: typeof FLOOR_TABLES[number], id: string) {
+  const [row] = all(db, `SELECT CAST(rowid AS TEXT) AS position FROM ${ident(table)} WHERE id = ?`, [id])
+  if (!row) throw Error('Missing entity for removal.')
+  return String(row.position)
+}
+
+export function insert<T extends TableName>(db: Database, table: T, row: Tables[T], position?: string) {
   requireReady(db)
   const r = encode(table, row as unknown as Record<string, unknown>)
+  if (position !== undefined) r.rowid = position
   const cols = Object.keys(r).map(ident)
   db.run(`INSERT INTO ${ident(table)} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, Object.values(r))
 }
@@ -134,7 +143,7 @@ export function loadProject(db: Database, id: string): ProjectData | null {
   const floors = all(db, 'SELECT * FROM floors WHERE projectId = ? ORDER BY level', [id]).map(r => decode('floors', r))
   const data = { project, floors } as ProjectData
   for (const t of FLOOR_TABLES) {
-    const rows = all(db, `SELECT t.* FROM ${t} t JOIN floors f ON f.id = t.floorId WHERE f.projectId = ?`, [id])
+    const rows = all(db, `SELECT t.* FROM ${t} t JOIN floors f ON f.id = t.floorId WHERE f.projectId = ? ORDER BY t.rowid`, [id])
     ;(data as any)[t] = rows.map(r => decode(t, r))
   }
   return data

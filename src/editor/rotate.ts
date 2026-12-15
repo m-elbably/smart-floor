@@ -80,13 +80,19 @@ export function getSelectionOrigin(): Vec2 | null {
   return [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2]
 }
 
+export function canRotateSelection() {
+  const { rooms, walls, stairs, zones, items, openings } = getSelectedEntities()
+  if (!rooms.length && !walls.length && !stairs.length && !zones.length && !items.length) return false
+  return openings.every(o => store.selection.includes('roomId' in o.host ? o.host.roomId : o.host.wallId))
+}
+
 export function previewRotate(
   deg: number,
   origin?: Vec2,
   snapshot?: Map<string, Record<string, unknown>>
 ) {
   const o = origin ?? getSelectionOrigin()
-  if (!o) return
+  if (!o || !canRotateSelection()) return
   const { rooms, walls, items, stairs, zones } = getSelectedEntities()
   for (const r of rooms) {
     const basePoly = (snapshot?.get(r.id)?.polygon as Vec2[]) ?? r.polygon
@@ -129,43 +135,11 @@ export function rotateSelectionCmd(
   prevSnapshot?: Map<string, Record<string, unknown>>
 ): Command | null {
   const o = origin ?? getSelectionOrigin()
-  const { rooms, walls, items, stairs, zones, openings } = getSelectedEntities()
+  const { rooms, walls, items, stairs, zones } = getSelectedEntities()
   const cmds: Command[] = []
 
-  // If only openings are selected: flip door hinge/swing
-  if (
-    openings.length > 0 &&
-    rooms.length === 0 &&
-    walls.length === 0 &&
-    items.length === 0 &&
-    stairs.length === 0 &&
-    zones.length === 0
-  ) {
-    const FLIPS = [
-      { hinge: 'left', swing: 'in' },
-      { hinge: 'right', swing: 'in' },
-      { hinge: 'right', swing: 'out' },
-      { hinge: 'left', swing: 'out' }
-    ]
-    for (const op of openings) {
-      if (op.kind === 'door') {
-        const curHinge = (op.props as Record<string, string>)?.hinge ?? 'left'
-        const curSwing = (op.props as Record<string, string>)?.swing ?? 'in'
-        const idx = FLIPS.findIndex(f => f.hinge === curHinge && f.swing === curSwing)
-        const next = FLIPS[(((idx + (deg > 0 ? 1 : -1)) % FLIPS.length) + FLIPS.length) % FLIPS.length]
-        cmds.push(
-          updateEntity(
-            'openings',
-            op.id,
-            { props: { ...op.props, ...next } },
-            { props: op.props },
-            'Flip door'
-          )
-        )
-      }
-    }
-    return cmds.length ? (cmds.length === 1 ? cmds[0] : batch('Flip doors', cmds)) : null
-  }
+  // Hosted openings follow their wall. Hinge and swing are explicit Inspector properties.
+  if (!Number.isFinite(deg) || deg % 360 === 0 || !canRotateSelection()) return null
 
   if (!o) return null
 

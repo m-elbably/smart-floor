@@ -44,6 +44,8 @@ export function editPhrase(text: string): Edit | undefined {
         relative[2] +
         '%'
     )
+  const finish = /^change (?:the )?(?:colou?r|finish) of (.+)$/i.exec(text)
+  if (finish && !/ to /i.test(finish[1])) return { verb: 'recolor', subject: finish[1], values: () => ({}) }
   const color = /^recolou?r (.+?) to (.+)$/i.exec(text)
   if (color)
     return {
@@ -63,6 +65,7 @@ export function editPhrase(text: string): Edit | undefined {
       subject: rotation[1],
       values: (item) => ({ rotation: (/^to$/i.test(rotation[2]) ? 0 : item.rotation) + Number(rotation[3]) })
     }
+  text = text.replace(/ along (?:the )?([xy])[- ]axis$/i, (_, axis) => (axis.toLowerCase() === 'x' ? ' right' : ' up'))
   const move =
     /^move (.+?) (?:by )?(\d+(?:\.\d+)?)\s*(?:m|metres?|meters?) (?:to (?:the )?)?(left|right|up|down)$/i.exec(text)
   if (move) {
@@ -77,7 +80,7 @@ export function editPhrase(text: string): Edit | undefined {
       })
     }
   }
-  const resize = /^(increase|decrease) (its size|(?:the )?size of .+?) by (\d+(?:\.\d+)?)\s*%$/i.exec(text)
+  const resize = /^(increase|decrease) (its size|(?:the )?size of .+?) by (\d+(?:\.\d+)?)\s*(?:%|percent)$/i.exec(text)
   if (resize)
     return {
       verb: 'resize',

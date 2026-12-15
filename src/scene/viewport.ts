@@ -518,6 +518,7 @@ export function createViewport(el: HTMLElement, onPointer: PointerHandler) {
     floorGroup,
     requestRender,
     setView,
+    finishTween,
     get view() {
       return s.view
     },

@@ -12,22 +12,26 @@ Collect wall lengths, reference faces, room dimensions, heights, adjacencies and
 
 ## Phase 0 — Native editor coverage
 
-**In progress.** The first vertical slice established the approval path. Phase 0 targets the existing editor. The [coverage matrix](native-coverage.md) still lists open operation and interaction checks. A user should be able to identify a specific object, ask about it and request an existing operation with the same deterministic result as manual editing. Sensitive system and file actions retain direct user control.
+**In progress.** The first vertical slice established the approval path. Phase 0 targets the existing editor. The [coverage matrix](native-coverage.md) records 35 available native groups, seven user-controlled handoffs and remaining interaction checks. A user should be able to identify a specific object, ask about it and request an existing operation with the same deterministic result as manual editing. Sensitive system and file actions retain direct user control.
 
 | Milestone | Evidence or next gate |
 | --- | --- |
 | Foundation · A01–A15 | LM Studio and the four cloud transports share validation and approval. Offline integration verified. Live cloud checks remain optional. Desktop close waits for the latest save, with isolated macOS failure and retry evidence. Forced termination and other operating systems remain open. |
 | 0.5 · W01–W06 | Integrated workspace and persistent conversation implementation complete. Native interaction checks include local inference and restart. Hands-on mouse capture remains a separate check. |
-| 0.7 · U01–U06 | Restricted A2UI and deterministic clarification implemented for rooms. Agent-selected templates remain evaluation-only. Unfinished requirements can reopen without approval. |
-| Native editor · N01–N42 | The [matrix](native-coverage.md) tracks shipped local requests, domain checks and outstanding interaction evidence against the [18 gates](acceptance.md#acceptance-gates). |
+| 0.7 · U01–U06 | Restricted A2UI and deterministic clarification implemented for rooms. The [U04 comparison](evaluation.md#template-selection) remains opt-in and outside acceptance. Unfinished requirements can reopen without approval. |
+| Native editor · N01–N42 | Home offers inspection and creation together. A09 extends natural language selection to native workflows, readers, camera actions and manual handoffs across N01–N42. N36 supports direct viewport navigation. Walk remains user-controlled. The [Gemma rerun](editor-intent-results.md) passed 198/198 routing cases. Execution requires separate verification. The [matrix](native-coverage.md) tracks shipped local requests, domain checks and outstanding interaction evidence against the [18 gates](acceptance.md#acceptance-gates). |
 
-The Phase 0 [lifecycle checks](evaluation.md#cross-feature-workflow) cover shared task behavior across the editor and a mixed conversation with ten approvals. Keep provider intelligence, deterministic routing and platform release evidence separate. The existing scope and remaining gates still apply.
+The [session architecture](architecture.md#conversation-session) documents shared ownership for Phase 0. The Phase 0 [lifecycle checks](evaluation.md#cross-feature-workflow) cover shared task behavior across the editor and a mixed conversation with ten approvals. Keep provider intelligence, deterministic routing and platform release evidence separate. The existing scope and remaining gates still apply.
 
 “Add garden” retains measurements and offers real zone types alongside the outdoor room choice. See [language coverage](capabilities.md) and the [user guide](../../docs/ai-user-guide.md).
 
-**Furniture · N23–N26.** Interactive cards and reviewed item edits use the live catalog. [Furniture follow-ups](evaluation.md#furniture-follow-ups) support explicit displacements, rotations and scale changes. Run the [sofa walkthrough](acceptance.md#sofa-acceptance-walkthrough) alongside the manifest sweep. Phase 4 owns recommendations, automatic arrangement and full-room furnishing.
+**Openings · N19–N21.** [Door and window forms](../../docs/ai-user-guide.md#doors-and-windows) use existing floor geometry to identify and highlight wall pieces. Users choose the host and approve the placement.
 
-**Exit review.** Apply the [coverage gate](acceptance.md#native-coverage-gate) to every native row, supported verb and subtype. Manual guidance alone leaves a design operation open. Retain tested handoffs for controls requiring direct user action, including file access and recovery. Evidence must include manual parity, deterministic forms, permission checks, cancellation, non-destructive review, atomic failure, undo, restart and provider-independent tests. Record outstanding limitations explicitly. The [evaluation guide](evaluation.md) applies throughout all phases.
+**Furniture · N23–N26.** Interactive cards and reviewed item edits use the live catalog. Placement resolves the asset description and room locally, with room-scoped walls and either a 2D plan pick or exact coordinates. [Furniture follow-ups](evaluation.md#furniture-follow-ups) support explicit displacements, rotations and scale changes. Run the [sofa walkthrough](acceptance.md#sofa-acceptance-walkthrough) alongside the manifest sweep. Phase 4 owns recommendations, automatic arrangement and full-room furnishing.
+
+**Exit review.** Independent engineering review [approved the reviewed snapshot with documented non-blocking limitations](evaluation.md#native-parity-verification). Gate 18 still requires product-owner sign-off on manual evidence, Q01, the A10 baseline and the A03/V03 mocked-cloud boundary.
+
+Apply the [coverage gate](acceptance.md#native-coverage-gate) to every native row, supported verb and subtype. Manual guidance alone leaves a design operation open. Retain tested handoffs for controls requiring direct user action, including file access and recovery. Evidence must include manual parity, deterministic forms, permission checks, cancellation, non-destructive review, atomic failure, undo, restart and provider-independent tests. Record outstanding limitations explicitly. The [evaluation guide](evaluation.md) applies throughout all phases.
 
 ## Interactive planning
 
@@ -37,7 +41,7 @@ Build toward progressive briefs, measurement evidence, linked edits across rooms
 
 ## Provider extension
 
-**Phase 0 · A03, V02, V03, V06.** Gates 11–16 have implemented LM Studio, OpenAI Responses and Chat Completions, Claude Messages and Gemini GenerateContent with session credentials and explicit switching. Cloud adapters have [offline integration evidence](evaluation.md#phase-0-provider-acceptance). Live cloud testing is optional and pending. [Antigravity](provider-contracts.md#antigravity-assessment) remains disabled after assessment. Gates 17–18 remain open for regression, privacy, release verification, public documentation and independent review. The [coverage matrix](native-coverage.md#evidence-by-group) tracks remaining work, including surface layering, opening previews and interactive measurements. See the [acceptance criteria](acceptance.md#acceptance-gates).
+**Phase 0 · A03, V02, V03, V06.** Gates 11–16 have implemented LM Studio, OpenAI Responses and Chat Completions, Claude Messages and Gemini GenerateContent with session credentials and explicit switching. Cloud adapters have [offline integration evidence](evaluation.md#phase-0-provider-acceptance). Live cloud testing is optional and pending. [Antigravity](provider-contracts.md#antigravity-assessment) remains disabled after assessment. Gates 17–18 remain open for regression, privacy, release verification, public documentation and independent review. The [coverage matrix](native-coverage.md#evidence-by-group) records the new surface, opening, selection and measurement checks and identifies remaining physical and platform checks. See the [acceptance criteria](acceptance.md#acceptance-gates).
 
 **Proposed Phase 1.1 · V01, V04, V05 and deferred V03.** Additional local runtimes including direct MLX, Ollama and llama.cpp, intelligent routing, protected credential custody, vision, structured output and streaming remain future work. General external agents remain in Phase 11.
 

@@ -16,7 +16,7 @@ Smart Floor implements a **restricted A2UI 1.0 profile**. It uses locally genera
 
 The trusted layout can draw a proportional rectangle beside the computed area. This illustration shows dimensions only. It has no placement or approval effect. For [ambiguous outdoor requests](capabilities.md), the same type field presents an unselected Outdoor room option. The task restricts both text and submitted values. A garden button routes the chosen surface into a local zone task and keeps confirmed measurements. These choices add no wire components or provider calls.
 
-A complete brief needs no form. The model-selected template experiment is confined to the [evaluation scripts](evaluation.md#template-selection).
+A complete brief needs no form. [Creation and restoration](../../src/ai/features/floor-planning/liveRoom.ts) both call `buildRoom`, which uses `missingFields` and the trusted local catalog. A model may recognize a room request. Selecting the form requires zero inference calls and works offline. The [U04 comparison](evaluation.md#template-selection) is an optional evaluation with no role in rendering, submission or approval.
 
 ## Wire format
 

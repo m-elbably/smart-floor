@@ -58,6 +58,19 @@ let vp: Viewport | null = null
 let overlay: Overlay | null = null
 let last: PlanEvent | null = null
 let downAt: [number, number] | null = null
+type WallGuide = { line?: Vec2[]; start?: Vec2; pick?: (p: Vec2, tolerance: number) => void }
+let wallGuide: WallGuide | undefined
+
+export function showWallGuide(guide: WallGuide) {
+  wallGuide = guide
+  refresh()
+  return () => {
+    if (wallGuide !== guide) return
+    wallGuide = undefined
+    refresh()
+  }
+}
+
 let lastPulse = ''
 
 export function setTool(id: ToolId) {
@@ -97,6 +110,10 @@ export function attachTools(v: Viewport, o: Overlay) {
 
 export function onPointer(kind: PointerKind, e: MouseEvent, raw: Vec2 | null): boolean {
   if (!vp || !store.data || !activeFloor.value) return false
+  if (wallGuide?.pick && store.view === '2d') {
+    if (kind === 'up' && raw) wallGuide.pick(raw, 10 / vp.ppm())
+    return true
+  }
   if (kind === 'leave' || !raw) {
     store.cursor = null
     store.hover = null
@@ -156,7 +173,25 @@ export function openingFootprint(o: Pick<Opening, 'host' | 'along' | 'width'>, t
 
 export function fitSelection(){
   const points=store.selection.flatMap(id=>outline(id,COLORS.primary,1).flatMap(s=>'points' in s?s.points:[]))
-  if(points.length)vp?.fit(points)
+  if(!points.length || !vp)return false
+  vp.fit(points)
+  return true
+}
+
+// Synchronous camera commands for callers that need to confirm the resulting view.
+export function navigateViewport(action: '2d' | '3d' | 'top' | 'front' | 'iso' | 'fit' | 'selection') {
+  if (!vp || !activeFloor.value || vp.activeFloorId !== store.activeFloorId || store.recovery ||
+      store.ui.review || store.walkLocked || store.view === 'walk' || vp.view === 'walk') return false
+  const target = action === 'fit' || action === 'selection' ? store.view : action === '2d' ? '2d' : '3d'
+  if (action === 'selection') {
+    if (!fitSelection()) return false
+  } else if (action === 'fit') vp.fit()
+  else if (action === '2d' || action === '3d') vp.setView(action)
+  else vp.preset(action)
+  vp.finishTween()
+  if (vp.view !== target) return false
+  store.view = target
+  return true
 }
 function outline(id: string, color: string, width: number): Shape[] {
   const data = store.data!
@@ -199,11 +234,14 @@ export function refresh() {
   if (vp && review && review.floorId === store.activeFloorId) {
     const points = review.polygon
     // A rotated footprint can start on any edge. Keep its caption above the plan bounds.
-    const { min, max } = bbox(points)
+    const lines = [...(review.lines ?? []), ...(review.opening?.arcs ?? [])]
+    for (const line of lines) shapes.push({ kind: 'line', points: line, color: COLORS.primary, width: 2 })
+    const { min, max } = bbox([...points, ...lines.flat()])
     const at: Vec2 = [(min[0] + max[0]) / 2, max[1] + 18 / vp.ppm()]
+    if (points.length > 2)
+      shapes.push({ kind: 'fill', points, color: review.color ?? COLORS.primary, opacity: review.color ? 0.45 : 0.16 })
     shapes.push(
-      { kind: 'fill', points, color: COLORS.primary, opacity: 0.16 },
-      { kind: 'line', points, color: COLORS.primary, dashed: true, closed: true, width: 2.5 },
+      { kind: 'line', points, color: COLORS.primary, dashed: true, closed: points.length > 2, width: 2.5 },
       { kind: 'label', at, text: 'Preview · ' + review.name.split(' · ')[0].slice(0, 36) }
     )
   }
@@ -217,5 +255,9 @@ export function refresh() {
   shapes.push(...(current()?.preview?.() ?? []))
   if (last) for (const [a, b] of last.snap.guides) shapes.push({ kind: 'line', points: [a, b], color: COLORS.guide, width: 1, dashed: true })
   store.hint = current()?.hint?.() ?? ''
+  if (wallGuide?.line && !review) {
+    shapes.push({ kind: 'line', points: wallGuide.line, color: '#f59e0b', width: 6 })
+    shapes.push({ kind: 'label', at: wallGuide.start ?? wallGuide.line[0], text: 'Start' })
+  }
   overlay.set(shapes)
 }

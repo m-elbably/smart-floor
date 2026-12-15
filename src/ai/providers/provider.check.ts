@@ -59,7 +59,7 @@ try {
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer dummy')
     assert(!String(init?.body).includes('dummy'))
     if (++step === 1) {
-      assert.deepEqual(body.tools, [probe])
+      assert.deepEqual(body.tools, [probe, tools[1]])
       return Response.json(completion)
     }
     const result = body.messages.at(-1)
@@ -78,6 +78,32 @@ try {
     signal
   )
   assert.match(reply, /No project is open/)
+  assert.equal(step, 2)
+
+  // A Home inspection must not prevent a subsequent creation proposal.
+  step = 0
+  globalThis.fetch = async (_, init) => {
+    const body = JSON.parse(String(init?.body))
+    assert.deepEqual(body.tools, [probe, tools[1]])
+    assert.equal(body.tool_choice, undefined)
+    if (++step === 1) return Response.json(completion)
+    const create = { ...call, id: 'b', function: { name: 'create_project', arguments: '{"name":"Cedar Grove"}' } }
+    return Response.json({ choices: [{ message: { ...message, tool_calls: [create] } }] })
+  }
+  const rejected = await run(
+    createProvider(local),
+    'Creat project called Cedar Grove',
+    {
+      history: [],
+      approve: async (preview) => {
+        assert.match(preview, /“Cedar Grove”/)
+        return false
+      },
+      applied: () => assert.fail('Unexpected mutation')
+    },
+    signal
+  )
+  assert.match(rejected, /Rejected/)
   assert.equal(step, 2)
 
   for (const settings of [local, cloud]) {

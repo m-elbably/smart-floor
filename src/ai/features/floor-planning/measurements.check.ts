@@ -15,6 +15,7 @@ const calls: string[] = []
 const previews: string[] = []
 const stop = watch(proposal, (text) => {
   if (text) {
+    assert.equal(JSON.stringify(store.data), before, text)
     previews.push(text)
     respond(false)
   }
@@ -58,9 +59,23 @@ function brief(width: number, length: number, point: object = {}) {
     length,
     ...point
   })
-  previews.pop()
+  return previews.pop()!
 }
 try {
+  for (const [text, name, type, width, length, x, y, area] of [
+    ['Add a bedroom named Bedroom 1, 4 by 3 metres, at X = 0, Y = 0.', 'Bedroom 1', 'bedroom', 4, 3, 0, 0, 12],
+    ['Add a bedroom named Bedroom 2, 5 by 3 metres, at X = 7, Y = 0.', 'Bedroom 2', 'bedroom', 5, 3, 7, 0, 15],
+    ['Add a bedroom named Master Bedroom, 4 by 3 metres, at (0, 0).', 'Master Bedroom', 'bedroom', 4, 3, 0, 0, 12],
+    ['Add a kitchen named Kitchen 2026, 3.5 by 4 metres, at X = 2, Y = 5.', 'Kitchen 2026', 'kitchen', 3.5, 4, 2, 5, 14],
+    ['Add a bedroom called Suite 12; 4 × 3 at (-1.5, 0).', 'Suite 12', 'bedroom', 4, 3, -1.5, 0, 12]
+  ] as const) {
+    select()
+    await send(text)
+    const preview = brief(width, length, { name, type, x, y })
+    assert(preview.includes(`Add “${name}” (${type})`), preview)
+    assert(preview.includes(`${width} × ${length} m · ${area} m²`), preview)
+    assert(preview.includes(`Start at (${x}, ${y}) m,`), preview)
+  }
   // Vary both the unit vocabulary and the position of the declaration. The
   // invented unit makes the check independent of any list of known units.
   const unsupported = ['cm', 'Feet', 'furlongs', 'δοκιμή', 'mockunit', '平方尺', 'ft²']
@@ -143,6 +158,11 @@ try {
     '3 wide x 4',
     '0x10',
     '0Xff',
+    'named Guest - 2, 4 by 3',
+    'named Bedroom 3,5 by 4',
+    'named Bedroom 1 4 by 3',
+    'named Bedroom 1, 4 by 3 feet',
+    'named Bedroom 1, 4 by 3 at X=0 X=2 Y=0',
     'named Guest cm room 300 by 400',
     'named Guest feet bedroom 10 by 12',
     'x=1 y=2+3 by 4',

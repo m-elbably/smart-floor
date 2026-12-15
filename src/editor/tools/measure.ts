@@ -4,7 +4,7 @@ import type { Vec2 } from '@/types'
 import { COLORS, type Shape } from '@/scene/overlay'
 import { store } from '../store'
 import { add, dist, lerp, norm, scale, sub } from '../geometry'
-import { format } from '../units'
+import { measurement } from '../units'
 import { registerTool, type PlanEvent } from './index'
 
 let a: Vec2 | null = null
@@ -41,12 +41,11 @@ registerTool({
     if (!a || !end) return []
     const d = sub(end, a)
     const n = scale(norm([-d[1], d[0]]), 0.12)
-    const deg = ((Math.atan2(d[1], d[0]) * 180) / Math.PI + 360) % 360
     const shapes: Shape[] = [
       { kind: 'line', points: [a, end], color: COLORS.guide, width: 2 },
       { kind: 'line', points: [add(a, n), sub(a, n)], color: COLORS.guide, width: 2 },
       { kind: 'line', points: [add(end, n), sub(end, n)], color: COLORS.guide, width: 2 },
-      { kind: 'label', at: lerp(a, end, 0.5), text: `${format(dist(a, end), store.settings.units)} · ${deg.toFixed(1)}°` }
+      { kind: 'label', at: lerp(a, end, 0.5), text: measurement(a, end, store.settings.units) }
     ]
     return shapes
   },

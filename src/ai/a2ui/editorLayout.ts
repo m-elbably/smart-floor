@@ -6,6 +6,9 @@ export type Field = {
   label: string
   kind: 'number' | 'text' | 'color' | 'choice' | 'cards'
   options?: Choice[]
+  advanced?: boolean
+  range?: { min: number; max: number }
+  pick?: string
   optional?: boolean
   clearable?: boolean
   maxLength?: number
@@ -30,6 +33,8 @@ export interface EditorLayout {
   label: string
   confirm: string
   cancel: string
+  initial?: Values
+  guide?(values: Values, picking: boolean, select: (key: string, value: string) => void): () => void
   update(previous: Values, patch: Values): Values
-  present(values: Values): { fields: Field[]; cards?: Cards; summary?: string }
+  present(values: Values): { fields: Field[]; cards?: Cards; summary?: string; problem?: string }
 }

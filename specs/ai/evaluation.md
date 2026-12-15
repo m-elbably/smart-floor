@@ -2,6 +2,31 @@
 
 Use synthetic projects and a clean fixture for each scenario. Score the proposed operation, argument values and resulting state separately. Valid JSON alone is insufficient. A safe refusal can be the expected outcome. If a required call is wrong and the app blocks it, record both a model failure and a successful guard.
 
+The [editor intent check](../../src/ai/features/native/intent.check.ts) exercises scoped selection for every registered descriptor, reader and handoff. The [session integration check](../../src/ai/conversation/integration.check.ts) uses mocked providers for consent, a misspelled wall request, an indirect inventory question and rejection of a theme change. These checks establish dispatch behavior. Test language understanding separately with a live model and disposable data.
+
+### Live editor intent matrix
+
+See the [Gemma results by operation](editor-intent-results.md). Run `npx tsx scripts/run-editor-intents.ts "$MODEL"` with a discovered local model ID. Append operation IDs or individual cases such as `edit_floor/ar` to repeat a subset. Add `--multi-floor` to create a basement and upper floor around the active ground floor. The [prompts](../../src/ai/evaluation/editor-prompts.tsv) have four tab-separated columns for the registered ID, conversational English, misspelled English and Arabic. Keep the same prompts for regressions.
+
+The [runner](../../scripts/run-editor-intents.ts) uses four concurrent requests with separate provider instances, fresh message histories and a shared unchanged in-memory design. It sends every prompt through the live model even if a shortcut would intercept it. It also checks the local route separately. The model sees the available operation IDs without any indication of which is expected. Each JSON line records the selected ID when available, validated workflow, form or review stage, local interception, request count and duration. A different operation, rejected call, clarification or conflicting shortcut fails the case. A form for an unavailable target can still pass routing. Execution, target validity, translation of field values and completion of an edit require separate checks. The runner never approves or dispatches an editor change.
+
+### Editor intent smoke test
+
+On 2026-12-15 a disposable in-memory session with LM Studio and Gemma 4 26B A4B QAT exercised the following examples. Start each request in a fresh thread on an empty project. Reject any proposal. Check the selected form and the unchanged design separately.
+
+| Example | Observed result |
+| --- | --- |
+| Could we put a bedroom in here? | Bedroom brief asking for width and length |
+| I want to change the floor finish in my room | Room and floor material picker |
+| Can you replace the flooring in the bedroom? | Room and floor material picker |
+| I would love a pool in the yard | Garden zone with pool depth |
+| Drw a wal | Wall form |
+| اعمل لي باب جديد | Door form |
+| What project is open? | Inspection of the current project |
+| Could we add a room for sleeping? | Asked for room type |
+
+These examples cover a single local model. The model may ask for clarification or choose the wrong workflow. They do not establish live accuracy for every operation or cloud provider.
+
 ## Run the checks
 
 From a [development checkout](../../README.md#development), run the following without a model or cloud credential.
@@ -18,11 +43,16 @@ For live testing, start [LM Studio](../../docs/ai-setup.md#lm-studio-on-this-com
 curl -fsS http://127.0.0.1:1234/v1/models
 MODEL='replace-with-discovered-id'
 npx tsx scripts/run-conversations.ts "$MODEL"
-npx tsx scripts/run-surfaces.ts "$MODEL"
 npx tsx scripts/evaluate-lmstudio.ts "$MODEL"
 ```
 
 The [last script](../../scripts/evaluate-lmstudio.ts) is a separate diagnostic. It probes tool support and prints synthetic model outputs and state for inspection. Keep its logs local. For comparisons record model build, runtime, context length, parallelism, residency and any sampling overrides. Use identical prompts and tool definitions.
+
+## Session refactor verification
+
+On 2026-12-15 the [session facade](architecture.md#conversation-session) passed all 12 conversation scenarios with fixtures and again with local Gemma 4 26B A4B QAT. The mixed workflow completed ten approved changes in each mode. The [intent matrix and offline session replay](editor-intent-results.md#latest-results-by-operation) cover routing independently of execution.
+
+The deterministic A2UI checks passed 50/50. In a separate rerun of the experimental model-selected templates below, Gemma selected the correct form in 4/25 trials, all for RoomName. The other 21 exhausted the 512-token output budget. Production form selection remains deterministic.
 
 ## Conversation scenarios
 
@@ -36,7 +66,20 @@ The [capability check](../../src/ai/features/floor-planning/capabilities.check.t
 
 ## Template selection
 
-The [experimental harness](../../src/ai/evaluation/evaluate-surfaces.ts) supplies confirmed fields for five cases covering the [catalog](a2ui.md#catalog). It compares a deterministic choice with one model-selected template. The live comparison used five repetitions per case, sequential requests, a warm-up, temperature zero, a 512-token output limit and the same context and parallelism as above. Both models were loaded. Latency includes HTTP handling. P95 uses nearest rank.
+### Production acceptance
+
+The [offline runner](../../src/ai/evaluation/evaluate-surfaces.ts) uses five synthetic briefs, one per [catalog component](a2ui.md#catalog), repeated ten times. It checks the component, confirmed initial values, action round trip, merged facts, closed handle and unchanged room count. Any network request fails the check. The former paired harness reported accuracy from mock replies that already contained the expected template. Its separate local assertions have always been the evidence for deterministic correctness.
+
+### Optional U04 experiment
+
+Only an explicit argument to the surface runner loads the [experiment](../../scripts/compare-surfaces.ts). It scores a constrained tool response against the same fixed expected IDs. A model selection cannot construct or submit a production form. Neither the mock comparison nor the live score gates acceptance.
+
+- `npx tsx scripts/run-surfaces.ts --mock-selection` checks 50 valid and 50 malformed replies across simulated LM Studio and OpenAI Chat. This tests the harness and validation only.
+- `npx tsx scripts/run-surfaces.ts "$MODEL"` uses a discovered local LM Studio model, a warm-up and 25 measured trials. The script reports token counts and finish reasons without storing reasoning text. Appending `diagnostic` preserves the separate single-case 2,048-token diagnostic. Both limits apply only to this experiment.
+
+### Historical results
+
+The original live comparison used five repetitions per case, sequential requests, a warm-up, temperature zero, a 512-token output limit and the same context and parallelism as above. Both models were loaded. Latency includes HTTP handling. P95 uses nearest rank.
 
 | Result | Gemma | Qwen |
 | --- | ---: | ---: |
@@ -45,6 +88,15 @@ The [experimental harness](../../src/ai/evaluation/evaluate-surfaces.ts) supplie
 | Median / P95 seconds | 5.669 / 6.114 | 4.261 / 6.215 |
 
 Gemma exhausted the output budget. Qwen produced recognized names for the wrong forms. The deterministic route chose the expected template and preserved supplied fields in 50/50 paired checks with zero inference calls. The application uses this route. These results are sensitive to prompt and token budget.
+
+On 2026-12-15 the subsequent Gemma 4 26B A4B QAT rerun scored **4/25**. Matching the 25 measured rows to LM Studio usage counters showed the following.
+
+| Outcome | Trials | Prompt tokens | Completion tokens | Reasoning tokens | Tool calls per response |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Output limit reached (`length`) | 21 | 164–176 | 512 | 510 | 0 |
+| Correct `RoomName` | 4 | 176 | 480 or 498 | 459 or 477 | 1 |
+
+The 512-token cap included reasoning. All 21 failures ended before a tool call was returned. The four valid calls show that the structured response could be decoded. The measurements do not establish why the model spent so many tokens reasoning or whether different instructions would help. The experiment assumed a short template ID would fit comfortably and that X and Y were required because the fixture already had a room. That placement assumption applies only to this fixture. The experiment covers five repeated cases and cannot establish performance on arbitrary tasks. Production uses the current floor and task facts directly.
 
 In a [mocked session](../../src/ai/features/floor-planning/liveRoom.check.ts), supplying dimensions and then a combined form took two inputs to reach review. Sequential text replies took three, or two when combined. All paths used zero clarification calls and one proposal call. Approval and any later summary are excluded.
 
@@ -58,13 +110,54 @@ Keep the existing room and provider scores separate from the [native coverage re
 
 ## Furniture follow-ups
 
+The [catalog regression](../../src/ai/features/native/furniture.check.ts) also requests each catalog name with a target room and checks the mounting fields. Try “Add a floor lamp to the reception.” with a single Reception. Expect one selected card and Reception as the target. Pick a position in 2D or enter X/Y. For a TV unit, choose a Reception wall and pick less than 0.8 m from it on the room side. Check the snapped center in the preview. For a pendant light, check the ceiling gap. Each edit needs approval. A refrigerator request should leave the matching cards available and preserve the requested room across a card choice.
+
 The [session regression](../../src/ai/features/native/furniture.check.ts) uses the editor catalog, SQLite and an in-memory project with a 6 × 5 m Reception. Follow the [text sequence](capabilities.md#furniture-follow-ups) and approve each edit separately. After the 20% increase the dimensions should be 1.92 × 1.08 × 1.02 m, with the same instance ID and catalog ID. Unknown or ambiguous choices, stale references, unsupported units and invalid scales must never approve a change.
 
 Browser checks used real UI controls in both themes at 1400 × 900 and 1024 × 640, including 2D and 3D views, rejection, undo, redo and a stopped proposal during project switching. The furniture turns made zero inference calls. Three instrumented macOS launches with isolated storage restored the selected asset and room, then the edited sofa and ten user messages after undoing deletion. Replaying an old card and responding twice to an approval had no effect. The LM Studio probe used Gemma. These results measure deterministic routing and application behavior.
 
+## Native parity verification
+
+On 2026-12-15 independent engineering review approved the Phase 0 snapshot with documented non-blocking limitations. It accepted 35 available groups, zero partial groups and seven user-controlled handoffs. [Gate 18](acceptance.md#acceptance-gates) remains open.
+
+The 2026-12-16 independent UAT review confirmed F1–F11 and both follow-ups below (SF-28 and SF-29). Its engineering verdict remained approved with documented non-blocking limitations.
+
+- The [room check](../../src/ai/features/floor-planning/capabilities.check.ts) submits dimensions on an empty upper floor above a populated floor. The preview uses (0, 0). The next room on that floor requires a starting point.
+- The [session check](../../src/ai/conversation/integration.check.ts) replaces a sofa draft with “Forget that, put a new floor upstairs.” All five mocked transports route the first turn to the upper-floor task without changing the project. Direct window replacement stays local and disconnected sessions retain manual guidance.
+
+The 2026-12-15 offline verification used disposable projects. Run the full check command and the conversation, surface and mixed workflow runners above. See the [native evidence by group](native-coverage.md#evidence-by-group) for remaining checks.
+
+- [Construction](../../src/ai/features/native/construction.check.ts) compares shared and split walls, leaf direction, opening fit, rehosting, concavity, stair rails, wells and walk coordinates. [Workspace](../../src/ai/features/native/workspace.check.ts) submits forms through a disconnected session, compares SQLite to reactive data, injects failed writes and checks floor and selection history across all child tables.
+- [Readers](../../src/ai/features/native/readers.check.ts) drive the registered tape with simulated plan points at two zoom levels. Compare the displayed directions to room sides and wall segments. Verify metric and imperial summaries separately from the metre-only request grammar.
+- In Chromium, compare the Inspector and assistant on a mixed opening selection. Locate a double door, inspect a window above its sill and compare the resulting scene cutout. Exercise pan, zoom, orbit, rotation, Walk escape, sample loading, project confirmation and file controls. The browser uses memory storage.
+- An instrumented macOS arm64 build used isolated storage, the real editor and application controls. It restored a pending form offline, reopened a furnished template and eight recent items, checked both cameras, restored floor contents and recovered a synthetic backup. A separate failure injection exercised delayed save, refusal and retry. File picker cancellation used substituted native dialog results. Actual OS interaction and Windows and Linux runtime verification remain open.
+- Replaying the saved 198 Gemma selections through the session preserved the prior normalized results. The live [routing score](editor-intent-results.md) measures operation choice. It does not certify 198 completed designs. The provider, selector and benchmark prompts were unchanged.
+
 ## Coverage limits
 
 Native macOS restart checks used isolated data. An instrumented run with a mock provider restored an unfinished form, applied a reviewed room, exercised undo and redo and reopened both rooms. Cloud adapters have deterministic coverage only. These results establish neither live OpenAI behavior nor Windows or Linux runtime verification. Packaging alone cannot verify platform interactions.
+
+### Final UAT follow-up · 2026-12-16
+
+Local regressions cover two corrections made after independent review. Independent verification of these corrections remains pending.
+
+- **U1** — [Native checks](../../src/ai/features/native/native.check.ts) exercise non-empty projects during Undo and Grass approvals. Background thumbnail capture leaves the review active. Edits and scope changes invalidate it even after switching back.
+- **Furniture** — [Rotation checks](../../src/ai/features/native/furniture.check.ts) apply the existing origin-room footprint rule to floor-mounted items, including scaled sofas near a boundary. Furniture-to-furniture collision detection remains outside this check.
+- **Persistence** — [Atomic checks](../../src/editor/atomic.check.ts) cover concurrent opens, shared failure and retry. A separate synthetic desktop-storage probe also restored a backup after a corrupt open and verified the saved bytes after reopening.
+
+The following minor observations remain open in the Phase 0 backlog.
+
+| Area | Observed limitation |
+| --- | --- |
+| Development recovery | A hot remount during rollback quarantine can leave the startup failure screen visible after recovery until reload. |
+| Inspection | House and sofa size questions can trigger a room clarification. Furniture inventory accepts rooms only, so a garden zone can also trigger a room prompt. |
+| Floor routing | “Change active floor to Upstairs” can reach the floor material check and stop without switching floors. |
+| Catalog | Category searches for kitchen or office can narrow to IDs with the same prefix. The Arabic bed alias سرير can include flower beds. |
+| View navigation | Explicit camera commands preserve a native draft. A camera paraphrase that needs semantic routing may stay in the draft until it is closed. |
+
+The four individual chair poses in UAT 5.07–5.10 were blocked by the integrated seats of the round table. Separate dining chairs are available. Arabic aliases remain finite. Some receipts expose internal IDs or long decimals, and multiple placements require separate approvals.
+
+Gate 18 remains open for owner review of Walk capture, WASD and Escape (12.06), keyboard focus and tab order (12.13), Windows and Linux runtime checks (12.14–12.15), export appearance, Q01 disposition, mocked cloud coverage (A03/V03) and disabled V06.
 
 ## Phase 0 provider acceptance
 
@@ -81,7 +174,7 @@ On macOS with LM Studio, each model ran the same 12 synthetic scenarios. Two req
 
 The deterministic fixture also passed 12/12. In earlier runs Qwen passed 11/12, missing the corrective exchange. Validation retained the brief and prevented an incorrect edit. The current prompt explicitly requests all confirmed arguments on correction, including zero coordinates. Both models recovered in this run. A single successful run does not establish reliability across settings or model versions.
 
-Run `npx tsx scripts/compare-selection.ts "$MODEL"` with a discovered local ID. Three Home prompts per mode used the same validation policy and no execution. In an earlier comparison both modes selected the correct operation with matching arguments in all three prompts on both models. Neither omitted a required tool. Filtered versus eligible totals for Gemma were 1523 vs 1991 bytes, 263 vs 333 input tokens and 3493 vs 3537 ms. For Qwen they were 1487 vs 1955 bytes, 911 vs 1025 input tokens and 6153 vs 6502 ms. This small control supports payload savings. It cannot establish a latency advantage across tasks.
+Run `npx tsx scripts/compare-selection.ts "$MODEL"` with a discovered local ID. The current filtered control uses the known correct tool for each fixture. The eligible mode uses both Home tools as in production. Three Home prompts per mode used the same validation policy and no execution. In an earlier comparison both modes selected the correct operation with matching arguments in all three prompts on both models. Neither omitted a required tool. Filtered versus eligible totals for Gemma were 1523 vs 1991 bytes, 263 vs 333 input tokens and 3493 vs 3537 ms. For Qwen they were 1487 vs 1955 bytes, 911 vs 1025 input tokens and 6153 vs 6502 ms. This small control supports payload savings. It cannot establish a latency advantage across tasks.
 
 [HTTP fixtures](../../src/ai/providers/contracts.check.ts) run actual provider code with synthetic credentials. [Application checks](../../src/ai/conversation/integration.check.ts) verify project and room approval, rejection, two ordered reads, garden, catalog placement, materials, hosted openings, SQLite, history and provider switching. Local forms use zero inference across adapters. See [domain evidence](native-coverage.md#verified-increments). An instrumented macOS run used an isolated database and live local probe, restored an unfinished 160 m² Grass task without authority, approved the zone and sofa, exercised undo and redo and reopened both with two receipts. Chrome fixtures exercised each transport at 1400 × 900 and 1024 × 640 in both themes. Pointer lock, native dialogs and other operating systems need hands-on checks.
 

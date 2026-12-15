@@ -101,6 +101,7 @@ export function updateTask(
   answer?: string
   reset?: boolean
   manual?: boolean
+  fallback?: boolean
 } {
   const project = store.data?.project
   if (/^what (?:can you (?:do|add|create)|(?:room )?types? (?:can you add|do you support))\s*[?.!]*$/i.test(text))
@@ -120,13 +121,14 @@ export function updateTask(
     (previous.project !== scope.project || previous.floor !== scope.floor || previous.revision !== scope.revision)
   // Keep design questions and unsupported edits out of the mutation path.
   if (/\b(?:delete|remove|resize|rename|undo|redo)\b/i.test(text))
-    return { answer: 'Use the manual editor for this change. No changes made.', reset: !!previous }
+    return { fallback: true, answer: 'Use the manual editor for this change. No changes made.', reset: !!previous }
   if (previous && !changed && /^(?:try again|retry|propose it)[.! ]*$/i.test(text))
     return { task: previous, answer: clarify(previous) }
   if (/^(?:what|which|where|how|is there|do i|list|inspect|tell me|show)\b/i.test(text) && !start.test(text)) {
     const manual = manualGuide(text.replace(/\bfloors?\b/gi, ''))
     return {
       reset: !!previous,
+      fallback: !!manual,
       answer: manual
         ? 'Try “List furniture”, “List quantities” or “List walls” for a local inspection. ' + manual
         : undefined
@@ -136,8 +138,9 @@ export function updateTask(
   const subject = text.split(side)[0]
   // Quoted names are literal. Bare labels end before the next clause, so a
   // unit declaration cannot become part of the name and bypass validation.
+  // Keep a delimited number in the label, but leave 3.5 and 3,5 to measurement validation.
   const nameMatch = subject.match(
-    /\b(?:named|called)\s+(?:["“]([^"”]+)["”]|([\p{L}][\p{L}\p{M} -]{0,159}?(?: \d+(?=\s+(?:measuring|measures|dimensions)\b))?)(?=[.,;]|\s+(?:(?:measuring|measures|measured|measurements?|dimensions?|size|units?|using|use|in|width|length|with|at|of|and)\b|[+−-]?\.?\d)|$))/iu
+    /\b(?:named|called)\s+(?:["“]([^"”]+)["”]|([\p{L}](?:[\p{L}\p{M} ]|-(?!\s+\d)){0,159}?(?: \d+(?=[.,](?!\d)|;|$|\s+(?:measuring|measures|dimensions)\b))?)(?=[.,;]|\s+(?:(?:measuring|measures|measured|measurements?|dimensions?|size|units?|using|use|in|width|length|with|at|of|and)\b|[+−-]?\.?\d)|$))/iu
   )
   const named = (nameMatch?.[1] ?? nameMatch?.[2])?.trim()
   // Names and placement references are data, never requests for another operation.
@@ -154,7 +157,7 @@ export function updateTask(
     const size = width && length ? ' Your requested size was ' + width + ' × ' + length + ' m.' : ''
     return { answer: zoneGuide + size + ' No changes made.', reset: true, manual: true }
   }
-  if (manual) return { answer: manual, reset: !!previous, manual: true }
+  if (manual) return { fallback: true, answer: manual, reset: !!previous, manual: true }
   const newRoom = start.test(intent) && (/\broom\b/i.test(subject) || !!label)
   if (/\b(?:move|inspect|list|show|how many|what rooms|instead of)\b/i.test(text) && !newRoom)
     return { reset: !!previous }
@@ -174,6 +177,8 @@ export function updateTask(
         (previous?.type && previous.type !== 'outdoor' && outdoor)))
   )
     return {
+      // Two labels may describe a change of type. Preserve ambiguity for new rooms and active briefs.
+      fallback: !previous && !newRoom && !/\d/.test(text),
       task: fresh ? undefined : previous,
       answer: 'Please specify one room type or start a new request. No changes made.'
     }
@@ -199,11 +204,12 @@ export function updateTask(
       .toLowerCase() === label
   const labelledSize = label && (measured === null || measured.width !== undefined || measured.length !== undefined)
   if (!previous && !newRoom && !dimensionsFirst && !shortLabel && !labelledSize && !sizeAttempt) {
-    if (start.test(intent)) return { answer: capabilities }
+    if (start.test(intent)) return { fallback: true, answer: capabilities }
     return {}
   }
   if (!measured)
     return {
+      fallback: !previous && !/\d/.test(text),
       task: fresh ? undefined : previous,
       answer:
         'Please repeat the measurements in metres using decimal points and attached signs, for example 3.5 by 4 at (0, 2).'
@@ -369,7 +375,7 @@ export function clarify(t: RoomTask) {
       t.relative +
       '. Automatic relative placement isn’t available yet. You can draw it on the plan or give a starting point in metres.'
     )
-  if ((rooms.length || t.x !== undefined || t.y !== undefined) && (t.x === undefined || t.y === undefined)) {
+  if ((anchor || t.x !== undefined || t.y !== undefined) && (t.x === undefined || t.y === undefined)) {
     if (t.x !== undefined || t.y !== undefined)
       return 'What is the missing ' + (t.x === undefined ? 'horizontal' : 'vertical') + ' starting distance in metres?'
     return anchor

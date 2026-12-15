@@ -153,10 +153,10 @@ export function find<T extends EntityTable>(t: T, id: string): Entity<T> | undef
   return list(t).find(e => e.id === id)
 }
 
-function put<T extends EntityTable>(t: T, e: Entity<T>, index = list(t).length) {
+function put<T extends EntityTable>(t: T, e: Entity<T>, index = list(t).length, position?: string) {
   // An aborted INSERT must leave the visible list and command history unchanged.
   const copy = clone(e)
-  repo.insert(need().db, t, e)
+  repo.insert(need().db, t, e, position)
   checkWrite()
   list(t).splice(index, 0, copy)
 }
@@ -165,10 +165,11 @@ function drop(t: EntityTable, id: string) {
   const l = list(t)
   const index = l.findIndex(e => e.id === id)
   if (index < 0) return null
+  const position = repo.entityPosition(need().db, t, id)
   repo.remove(need().db, t, id)
   checkWrite()
   const [entity] = l.splice(index, 1)
-  return { t, entity: clone(entity), index }
+  return { t, entity: clone(entity), index, position }
 }
 
 function patchEntity<T extends EntityTable>(t: T, id: string, patch: Partial<Entity<T>>) {
@@ -207,7 +208,7 @@ export function removeEntity(t: EntityTable, id: string, label = `Delete ${t.sli
       removed = [...deps.map(d => drop('openings', d)), drop(t, id)].filter(r => r !== null)
     },
     undo() {
-      for (const r of [...removed].reverse()) put(r.t, r.entity as never, r.index)
+      for (const r of [...removed].reverse()) put(r.t, r.entity as never, r.index, r.position)
     }
   }
 }
@@ -268,7 +269,10 @@ export function stackCommand(label:string,next:Tables['floors'][],previousActive
   const affected=added??removed
   const saved=repo.FLOOR_TABLES.map(t=>({
     table:t,rows:affected?(removed?need().data[t]:copied?.[t]??[]).flatMap((row,index)=>
-      row.floorId===affected.id?[{row:clone(row),index:removed?index:need().data[t].length+index}]:[]):[]
+      row.floorId===affected.id?[{
+        row: clone(row), index: removed ? index : need().data[t].length + index,
+        position: removed ? repo.entityPosition(need().db, t, row.id) : undefined
+      }]:[]):[]
   }))
   function change(floors:Tables['floors'][],active:string,insert:boolean){
     if(!draft)throw Error('No active transaction.')
@@ -277,7 +281,7 @@ export function stackCommand(label:string,next:Tables['floors'][],previousActive
       if(insert){
         repo.insert(db,'floors',affected)
         checkWrite()
-        for(const {table,rows} of saved)for(const {index,row} of rows)put(table,row,index)
+        for(const {table,rows} of saved)for(const {index,row,position} of rows)put(table,row,index,position)
       }else{
         repo.remove(db,'floors',affected.id)
         checkWrite()

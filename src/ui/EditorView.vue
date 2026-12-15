@@ -67,10 +67,6 @@ const saveIcon = { saved: 'i-lucide-check', dirty: 'i-lucide-circle-dot', saving
 watchTransfer(transferAction,event=>{
   if(!event)return
   const {key}=event
-  if(key==='fit selection')fitSelection()
-  if(key==='top view')viewport.value?.preset('top')
-  if(key==='front view')viewport.value?.preset('front')
-  if(key==='isometric view')viewport.value?.preset('iso')
   if(key==='walk')store.view='walk'
   if(key==='measure')setTool('measure')
 },{flush:'sync'})

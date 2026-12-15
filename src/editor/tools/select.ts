@@ -17,6 +17,7 @@ import {
   getSelectionBbox,
   getSelectionOrigin,
   getSelectedEntities,
+  canRotateSelection,
   rotateSelectionCmd,
   rotateSelection,
   previewRotate,
@@ -80,7 +81,7 @@ interface RotateHandleInfo {
 }
 
 function rotateHandleInfo(ppm: number): RotateHandleInfo | null {
-  if (!store.selection.length) return null
+  if (!store.selection.length || !canRotateSelection()) return null
   const { rooms, walls, items, stairs, zones } = getSelectedEntities()
   const total = rooms.length + walls.length + items.length + stairs.length + zones.length
   if (total === 0) return null
@@ -291,6 +292,7 @@ registerTool({
       if (d.currentDeg !== 0) {
         const cmd = rotateSelectionCmd(d.currentDeg, d.origin, d.prevSnapshot)
         if (cmd) execute(cmd)
+        else previewRotate(0, d.origin, d.prevSnapshot)
       } else {
         previewRotate(0, d.origin, d.prevSnapshot)
       }
@@ -338,7 +340,8 @@ registerTool({
     if (drag || e.ctrlKey || e.metaKey || e.altKey) return false
     if (e.key.toLowerCase() === 'r' && store.selection.length) {
       const step = e.shiftKey ? -15 : 15
-      rotateSelection(step)
+      if (canRotateSelection()) rotateSelection(step)
+      else notify('Select the host to rotate an opening.')
       return true
     }
     const arrows: Record<string, Vec2> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }
@@ -403,6 +406,8 @@ registerTool({
   },
   hint: () =>
     store.selection.length
-      ? 'Drag to move · R / Shift+R rotates 15° · drag top handle to rotate · Delete removes'
+      ? canRotateSelection()
+        ? 'Drag to move · R / Shift+R rotates 15° · drag top handle to rotate · Delete removes'
+        : 'Rotate the host · Edit door hinge and swing in the Inspector'
       : 'Click to select · Shift adds · drag empty space to box-select · drag to move'
 })

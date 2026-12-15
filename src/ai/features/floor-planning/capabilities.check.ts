@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { watch } from 'vue'
 import { openDb } from '@/db/sqlite'
-import { createProject, store } from '@/editor/store'
+import { addFloor, createProject, store } from '@/editor/store'
 import { addRoom, rectOf } from '@/editor/rooms'
 import { floorWalls } from '@/editor/model'
 import { undo, redo } from '@/editor/commands'
@@ -97,13 +97,19 @@ try {
   }
   select()
   assert.match(await send('Add a garden bench'), /furniture/i)
-  for (const term of [
-    'floor material']) {
-    select()
-    assert.match(await send('Add a ' + term), /manual/i)
-    assert.match(await send('20m * 8m'), /manual/i)
-    assert(!task() && !live.value)
-  }
+  // Disconnected users retain the local guide. A connected provider may select the material form.
+  select()
+  ready.value = false
+  assert.match(await send('Add a floor material'), /manual/i)
+  assert.match(await send('20m * 8m'), /manual/i)
+  assert(!task() && !live.value)
+  assert.equal(calls.length, 0)
+  ready.value = true
+  select()
+  assert.match(await send('Add a floor material'), /No confirmed room brief/)
+  const offered = JSON.parse(calls.pop()!).tools
+  assert(offered.some((t: {function: {name: string}}) => t.function.name === 'choose_editor_action'))
+  assert(!task() && !live.value && !previews.length)
   select()
   await send('20 * 8 m')
   await send('Add a garden')
@@ -175,6 +181,24 @@ try {
   redo()
   assert.equal(plan.rooms[1].id, garden.id)
   assert.equal(walls().length, originalWalls)
+
+  const ground = store.activeFloorId
+  addFloor('above')
+  const upper = store.activeFloorId
+  assert.notEqual(upper, ground)
+  assert(plan.rooms.some(r => r.floorId === ground))
+  assert(!plan.rooms.some(r => r.floorId === upper))
+  select()
+  await send('Add a bedroom')
+  assert.equal(form().component, 'DimensionInput')
+  const bedroom = { name: 'Bedroom', type: 'bedroom', width: 4, length: 3 }
+  await submitSurface(JSON.stringify(action(form(), 'submitRoom', bedroom)))
+  assert.match(reviewed(bedroom), /Start at \(0, 0\) m — default origin/)
+  assert.deepEqual(plan.rooms.filter(r => r.floorId === upper).map(r => r.polygon), [rectOf([0, 0], [4, 3])])
+  select()
+  await send('Add a kitchen 4 by 3')
+  assert.equal(form().component, 'StartingPoint')
+  assert.equal(calls.length + previews.length, 0)
 } finally {
   stop()
   globalThis.fetch = original

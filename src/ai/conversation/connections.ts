@@ -1,6 +1,7 @@
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { clouds, endpoint } from '@/ai/providers/contract'
-import { localURL, type Settings } from '@/ai/providers/provider'
+import { readPreference, rememberProvider } from './preferences'
+import { discover, createProvider, localURL, type Settings, type ToolDefinition } from '@/ai/providers/provider'
 
 export const config = reactive<Settings>({ provider: 'lmstudio', url: localURL, model: '', key: '' })
 // Session-only connections. UI receives opaque choices, never the credential map.
@@ -58,4 +59,115 @@ export function connected(settings: Settings) {
   choices.value = choices.value.filter((c) => checked.has(c.value))
   choices.value.push({ label: providerLabel.value + ' · ' + config.model + ' · ' + endpoint(settings), value: id })
   selected.value = id
+}
+
+export const models = ref<string[]>([])
+export const configuring = ref(false)
+export const unavailable = ref(false)
+export const ready = ref(false)
+export const toolSupport = ref<'unknown' | 'verified' | 'unsupported'>('unknown')
+watch(
+  ready,
+  (ok) => {
+    toolSupport.value = ok ? 'verified' : 'unknown'
+  },
+  { flush: 'sync' }
+)
+watch(
+  () => config.provider,
+  () => {
+    config.key = ''
+    config.api = undefined
+    config.effort = undefined
+  },
+  { flush: 'sync' }
+)
+watch(
+  () => [config.provider, config.url],
+  () => {
+    config.model = ''
+    models.value = []
+  },
+  { flush: 'sync' }
+)
+
+export function invalidateConnection() {
+  selected.value = ''
+  toolSupport.value = 'unknown'
+  ready.value = false
+  unavailable.value = false
+  checkedAt.value = 0
+}
+
+export function useCheckedModel(id: string) {
+  const c = selectedConnection(id)
+  if (!c) return
+  Object.assign(config, c.settings)
+  checkedAt.value = c.time
+  ready.value = true
+  selected.value = id
+  configuring.value = false
+}
+export function forgetProvider() {
+  disconnectProvider()
+  ready.value = false
+  checkedAt.value = 0
+  config.key = ''
+  models.value = []
+  selected.value = ''
+}
+export function restoreSelection() {
+  clearConnections()
+  ready.value = false
+  config.key = ''
+  checkedAt.value = 0
+  models.value = []
+  try {
+    const valid = readPreference()
+    if (valid) {
+      Object.assign(config, valid)
+      if (valid.provider === 'openai') config.api = 'auto'
+      if (valid.provider === 'lmstudio') models.value = [valid.model]
+    }
+  } catch {
+    // An invalid preference must never prevent the editor from starting.
+  }
+}
+
+export async function discoverModels(signal: AbortSignal) {
+  const selectedProvider = config.provider
+  const url = config.url
+  models.value = []
+  ready.value = false
+  unavailable.value = false
+  const ids = await discover(config, signal)
+  signal.throwIfAborted()
+  if (config.provider !== selectedProvider || url !== config.url) return
+  if (ids.some((id) => redact(id) !== id)) throw Error('Invalid model list.')
+  models.value = ids
+  if (selectedProvider === 'lmstudio' && !ids.includes(config.model)) config.model = ''
+}
+
+export async function checkConnection(signal: AbortSignal, probe: ToolDefinition) {
+  const settings = connection()
+  let warning = ''
+  const provider = createProvider(settings)
+  unavailable.value = false
+  ready.value = false
+  toolSupport.value = 'unknown'
+  if (!(await provider.check(signal, probe)).tools) {
+    toolSupport.value = 'unsupported'
+    throw new Error('Tool calling unavailable. Choose a compatible model.')
+  }
+  signal.throwIfAborted()
+  try {
+    rememberProvider(provider, config.url)
+  } catch {
+    warning = 'Connected, but the model preference could not be saved.'
+  }
+  checkedAt.value = Date.now()
+  connected(settings)
+  ready.value = true
+  configuring.value = false
+  return warning
 }

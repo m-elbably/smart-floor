@@ -387,6 +387,7 @@ try {
     assert.equal(captured.length, 0)
     const reviewed: { text: string; inspection: string; context: string } = consent.value!
     assert.equal(reviewed.text, question)
+    assert.deepEqual(JSON.parse(reviewed.context), { open: true })
     assert(!includeHistory.value)
     assert.equal(reviewed.inspection, JSON.stringify(projectContext()))
     assert.equal(JSON.parse(reviewed.inspection).rooms.length, 2)

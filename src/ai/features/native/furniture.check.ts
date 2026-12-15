@@ -21,7 +21,9 @@ import {
 import { localPlan, native } from './tasks'
 import { action, type Values } from '@/ai/a2ui/protocol'
 import { addItem, itemTools } from './furniture'
-import { validate } from './domain'
+import { inspect } from './readers'
+import { editorIntent } from './intent'
+import { mergeFields, validate } from './domain'
 import { floorWalls } from '@/editor/model'
 import { itemLimits } from '@/editor/furniture'
 import { insideOutline } from '@/editor/geometry'
@@ -59,6 +61,110 @@ try {
   for (const asset of CATALOG) {
     assert.equal(localPlan('Add ' + asset.name)?.draft?.values.asset, asset.id, asset.name)
   }
+  // Check every mounting type and category with a real room clause.
+  for (const asset of CATALOG) {
+    const v = localPlan('Add ' + asset.name + ' to the Reception.')?.draft?.values
+    assert(v && v.asset === asset.id && v.room === room.id, asset.name)
+    assert.equal(v.scale, 1)
+    assert.equal(v.z, 0)
+    assert.equal(v.rotation, asset.placement === 'wall' ? undefined : 0)
+    const fields = addItem.fields(v)
+    assert.equal(
+      fields.some((f) => f.key === 'mount'),
+      asset.placement === 'wall'
+    )
+    assert.equal(
+      fields.some((f) => f.label === 'Ceiling gap (m)'),
+      asset.placement === 'ceiling'
+    )
+  }
+  const bed = localPlan('Add a bed to Reception.')!.draft!.values
+  const beds = addItem.fields(bed).find((f) => f.kind === 'cards')!.options!
+  assert(beds.length >= 4 && beds.every((o) => o.value.startsWith('bed-')))
+  for (const input of ['عايز أضيف زرعة في الريسبشن', 'ضع نبات في Reception']) {
+    const result = editorIntent(input).resolve({ operation: 'place_item' })
+    assert('local' in result && result.local.draft)
+    const v = result.local.draft.values
+    assert.equal(v.room, room.id)
+    assert.equal(v.asset, undefined)
+    const options = addItem.fields(v).find((f) => f.kind === 'cards')!.options!
+    assert(options.length > 1 && options.every((o) => o.value === 'plant' || o.value.startsWith('plant-')))
+  }
+  const lamp = 'Add a floor lamp to the reception.'
+  await send(lamp)
+  const values = form().task.values
+  assert.equal(values.query, 'floor lamp')
+  assert.equal(values.asset, 'floor-lamp')
+  assert.equal(values.room, room.id)
+  assert.deepEqual(
+    addItem
+      .fields(values)
+      .find((f) => f.kind === 'cards')!
+      .options!.map((o) => o.value),
+    ['floor-lamp']
+  )
+  assert.equal(reviews, 0)
+  await send('Cancel')
+  const targets = ['Bedroom 1', 'Bedroom 2', 'Kitchen', 'Garden'].map((name, i) =>
+    addRoom(rectOf([10 * i + 10, 0], [10 * i + 15, 5]), { name, kind: name === 'Garden' ? 'outdoor' : 'generic' })
+  )
+  const examples = [
+    [lamp, 'floor-lamp', room.id],
+    ['Add a TV unit to the reception.', 'tv-unit', room.id],
+    ['Put a double bed in Bedroom 1.', 'bed-double', targets[0].id],
+    ['Add a bedside table to Bedroom 2.', 'nightstand', targets[1].id]
+  ] as const
+  for (const [input, asset, target] of examples) {
+    const semantic = editorIntent(input).resolve({ operation: 'place_item' })
+    assert('local' in semantic)
+    for (const draft of [semantic.local.draft, localPlan(input)?.draft]) {
+      assert.equal(draft?.values.asset, asset)
+      assert.equal(draft?.values.room, target)
+    }
+  }
+  for (const [input, query, target] of [
+    ['Add a refrigerator to the kitchen.', 'refrigerator', targets[2].id],
+    ['Add a bathroom sink.', 'bathroom sink', undefined],
+    ['Add a tree to the garden.', 'tree', targets[3].id]
+  ] as const) {
+    const v = localPlan(input)!.draft!.values
+    assert.equal(v.query, query)
+    assert.equal(v.room, target)
+    assert.equal(v.asset, undefined)
+    const opts = addItem.fields(v).find((f) => f.kind === 'cards')!.options!
+    assert(opts.length > 1 && opts.length < CATALOG.length)
+    if (query === 'bathroom sink') assert.deepEqual(opts.map((o) => o.value).sort(), ['basin', 'double-vanity'])
+  }
+  const tv = localPlan(examples[1][0])!.draft!.values
+  const wallOptions = addItem.fields(tv).find((f) => f.key === 'mount')!.options!
+  assert.equal(wallOptions.length, 4)
+  assert(wallOptions.every((o) => !o.label.includes(o.value) && o.label.includes('Exterior wall')))
+  const mounted = { ...tv, mount: wallOptions[0].value, x: 1, y: 0.1 }
+  const changes: Values[] = [
+    { room: 'floor' },
+    { mount: wallOptions[1].value },
+    { asset: 'floor-lamp', query: 'floor lamp' }
+  ]
+  for (const patch of changes) {
+    const changed = mergeFields(addItem, mounted, patch)
+    assert.equal(changed.mount, patch.mount)
+    assert.equal(changed.x, undefined)
+    assert.equal(changed.y, undefined)
+  }
+  const exact = localPlan('Add a floor lamp in Reception at (3, 2) rotated 45 degrees.')!
+  assert.equal(exact.state, 'review')
+  assert.equal(exact.draft?.values.rotation, 45)
+  assert.equal(data.items.length, 0)
+  await send('Add a refrigerator to the kitchen.')
+  await send('French Door Refrigerator')
+  assert.equal(form().task.values.asset, 'fridge-double')
+  assert.equal(form().task.values.room, targets[2].id)
+  await send('Cancel')
+  const duplicateRoom = { ...targets[0], name: 'Reception' }
+  data.rooms.push({ ...duplicateRoom, id: crypto.randomUUID() })
+  assert.equal(localPlan(lamp)?.draft?.values.room, undefined)
+  data.rooms.pop()
+  for (const _ of targets) undo()
   await send('Show sofas')
   assert.equal(form().task.operation, 'browse_catalog')
   await send('Cancel')
@@ -124,8 +230,16 @@ try {
   await send('Change its name to My Sofa.')
   assert.deepEqual([sofa().id, sofa().catalogId, sofa().name], [id, 'sofa-2', 'My Sofa'])
   assert.equal(reviews, beforePlacement + 5)
+  assert.equal(localPlan('Change the color of the reception sofa.')?.draft?.values.target, id)
+  assert.deepEqual(localPlan('Rename the reception sofa to New Sofa.')?.draft?.values, { target: id, name: 'New Sofa' })
   const lastApplied = messages.value.at(-1)!
   const resize = (text: string) => localPlan(text, lastApplied)
+  assert.equal(resize('Move My Sofa by 0.5 metres along the X axis.')?.draft?.values.x, 2.5)
+  assert.equal(resize('Increase its size by 10 percent.')?.draft?.values.scale, 1.32)
+  assert.throws(() => itemTools.find((t) => t.id === 'move_item')!.prepare({ target: id, x: 5.9, y: 2 }), /outside/)
+  const inventory = inspect('What furniture is currently in the reception?')
+  assert.match(inventory!, /My Sofa/)
+  assert.doesNotMatch(inspect('List furniture in Unknown')!, /My Sofa/)
   assert.equal(resize('Decrease its size by 25%.')?.draft?.values.scale, 0.9)
   assert.match(resize('Increase its size by 200%.')!.answer!, /scale/)
   assert.equal(resize('Move it by 0.5 m right.')?.draft?.values.x, 2.5)
@@ -136,6 +250,18 @@ try {
   await send('Remove My Sofa.')
   assert.equal(JSON.stringify(data), snapshot)
   assert.equal(reviews, beforePlacement + 6)
+  // At y=0.9 the unscaled sofa would fit at 45°, but this 1.2× instance overhangs.
+  const move = itemTools.find((t) => t.id === 'move_item')!
+  const rotate = itemTools.find((t) => t.id === 'rotate_item')!
+  execute(move.prepare({ target: id, x: 2, y: 0.9 }).command!)
+  const nearWall = JSON.stringify(data)
+  for (const rotation of [45, 90]) {
+    assert.throws(() => rotate.prepare({ target: id, rotation }), /outside/)
+  }
+  await send('Rotate My Sofa to 0 degrees.')
+  assert.equal(reviews, beforePlacement + 7)
+  assert.equal(JSON.stringify(data), nearWall, 'Rejected rotation changed the design')
+  undo()
   accept = true
   await send('Remove My Sofa.')
   assert.equal(data.items.length, 0)
@@ -235,6 +361,9 @@ try {
       )
       const effect = addItem.prepare(patch)
       execute(effect.command!)
+      const priorRecent = store.settings.recent.slice()
+      effect.onSuccess!()
+      assert.deepEqual(store.settings.recent, [def.id, ...priorRecent.filter((id) => id !== def.id)].slice(0, 8))
       const item = data.items.at(-1)!
       assert.equal(item.catalogId, def.id)
       assert.equal(item.variant, variant?.id ?? null)
@@ -279,6 +408,13 @@ try {
       assert.equal(data.items.length, 1)
     }
   }
+  assert.equal(store.settings.recent.length, 8)
+  assert.deepEqual(
+    store.settings.recent,
+    CATALOG.slice(-8)
+      .reverse()
+      .map((d) => d.id)
+  )
   console.log('Catalog definitions', CATALOG.length, 'variants', variants)
 } finally {
   stop()

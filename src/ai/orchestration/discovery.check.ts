@@ -25,17 +25,17 @@ assert.throws(() => discover([[op]], () => false).prepare(read), /Unsupported/)
 const stale = discover([[op]], () => true)
 permitted = false
 assert.throws(() => stale.prepare(read), /Unsupported/)
-const home = selectTools('create a project', false)
+const home = selectTools(false)
 assert.deepEqual(
   home.tools.map((t) => t.function.name),
-  ['create_project']
+  ['get_current_project', 'create_project']
 )
 openProject(createProject('Synthetic').id)
 assert.throws(() => home.prepare({ name: 'create_project', args: { name: 'wrong' } }))
-const inspection = selectTools('list rooms', false)
+const inspection = selectTools(false)
 assert.throws(() =>
   inspection.prepare({ name: 'add_rectangular_room', args: { name: 'Unknown', type: 'living', width: 3, length: 4 } })
 )
 assert.deepEqual(inspection.tools, [tools[0]])
-assert.deepEqual(selectTools('add bedroom', true).tools, [tools[0], tools[2]])
+assert.deepEqual(selectTools(true).tools, [tools[0], tools[2]])
 assert(bytes(chatPayload('fixture', [], inspection.tools)) < bytes(chatPayload('fixture', [], tools)))

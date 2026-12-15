@@ -1,7 +1,11 @@
 <script setup lang="ts">
+import { pendingPlacementReply } from '@/ai/features/native/tasks'
 import { dirty } from '@/ai/a2ui/feedback'
 import Transcript from './Transcript.vue'
 import { ref, watch, nextTick } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { clipboard } from '@neutralinojs/lib'
+import { isNeutralino } from '@/neu'
 import { store, activeFloor } from '@/editor/store'
 import { cancelTool } from '@/editor/tools'
 import {
@@ -30,6 +34,48 @@ import { panels, tab } from '@/ui/workspace/workspace'
 import ProviderPicker from './ProviderPicker.vue'
 
 const transcript = ref<HTMLElement>()
+const composer = ref<HTMLTextAreaElement>()
+
+useEventListener(document, 'keydown', async (event: KeyboardEvent) => {
+  if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey ||
+    !(event.metaKey || event.ctrlKey)) return
+
+  const key = event.key.toLowerCase()
+  if (key !== 'c' && key !== 'v') return
+  const field = composer.value
+  const inComposer = field && event.target === field
+  const selection = window.getSelection()
+  const log = transcript.value
+  const inTranscript = key === 'c' && selection && !selection.isCollapsed &&
+    log?.getClientRects().length && log.contains(selection.getRangeAt(0).commonAncestorContainer) &&
+    event.target instanceof HTMLElement && !event.target.closest('input, textarea, select, [contenteditable]') &&
+    (event.target === document.body || log.contains(event.target))
+  if (!inComposer && !inTranscript) return
+
+  // Transcript selection can leave focus on the body, where canvas shortcuts run.
+  event.stopPropagation()
+  if (!isNeutralino || window.NL_OS !== 'Darwin') return
+
+  // The macOS desktop webview lacks clipboard key equivalents without a native Edit menu.
+  event.preventDefault()
+  try {
+    if (key === 'c') {
+      const text = inComposer ? field.value.slice(field.selectionStart, field.selectionEnd) : selection?.toString()
+      if (text) await clipboard.writeText(text)
+    } else if (inComposer && !field.readOnly && !field.disabled) {
+      const { value, selectionStart, selectionEnd } = field
+      const draft = draftKey.value
+      const text = await clipboard.readText()
+      if (text && document.activeElement === field && draftKey.value === draft &&
+        field.value === value && field.selectionStart === selectionStart && field.selectionEnd === selectionEnd) {
+        // Preserve the textarea's native undo history and emit its normal input event.
+        document.execCommand('insertText', false, text)
+      }
+    }
+  } catch {
+    window.alert('Could not access the system clipboard.')
+  }
+})
 const unread = ref(false)
 const offsets = new Map<string, number>()
 function bottom() {
@@ -92,7 +138,7 @@ function release() {
   if (document.pointerLockElement) document.exitPointerLock()
 }
 function send() {
-  if (dirty.value && !window.confirm('Send this message and discard unsubmitted form edits?')) return
+  if (dirty.value && !pendingPlacementReply(input.value, messages.value.at(-1)) && !window.confirm('Send this message and discard unsubmitted form edits?')) return
   cancelTool()
   request('send')
 }
@@ -197,6 +243,17 @@ function enter(e: KeyboardEvent) {
         <UIcon class="text-primary size-4" :name="store.ui.review ? 'i-lucide-square-dashed' : 'i-lucide-folder-plus'" />Review
         change
       </div>
+      <figure v-if="store.ui.review?.opening?.kind === 'window'" class="rounded border border-default p-2">
+        <svg class="w-full h-24 text-primary" role="img" aria-label="Window elevation from floor to wall top"
+          :viewBox="`0 0 ${store.ui.review.opening.width + 0.6} ${store.ui.review.opening.wallHeight}`">
+          <rect width="100%" height="100%" fill="currentColor" opacity=".12" />
+          <rect x=".3" :y="store.ui.review.opening.wallHeight - store.ui.review.opening.sill - store.ui.review.opening.height"
+            :width="store.ui.review.opening.width" :height="store.ui.review.opening.height"
+            fill="var(--ui-bg)" stroke="currentColor" stroke-width=".025" />
+        </svg>
+        <figcaption>Elevation · {{ store.ui.review.opening.width }} × {{ store.ui.review.opening.height }} m
+          · Sill {{ store.ui.review.opening.sill }} m</figcaption>
+      </figure>
       <p class="whitespace-pre-wrap wrap-anywhere">{{ proposal }}</p>
       <div class="flex gap-1 justify-end flex-wrap">
         <UButton
@@ -206,7 +263,7 @@ function enter(e: KeyboardEvent) {
           label="Locate"
           icon="i-lucide-scan"
           :disabled="store.view === 'walk'"
-          @click="store.ui.focus = store.ui.review.polygon"
+          @click="store.ui.focus = [...store.ui.review.polygon, ...(store.ui.review.lines?.flat() ?? []), ...(store.ui.review.opening?.arcs.flat() ?? [])]"
         />
         <UButton label="Reject" variant="outline" color="neutral" :on-click="approval.reject" />
         <UButton label="Approve" :disabled="store.view === 'walk'" :on-click="approval.approve" />
@@ -223,6 +280,7 @@ function enter(e: KeyboardEvent) {
       @submit.prevent="send"
     >
       <textarea
+        ref="composer"
         v-model="input"
         aria-label="Message"
         class="resize-none w-full outline-none px-1"

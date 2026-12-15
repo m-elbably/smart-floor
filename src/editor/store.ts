@@ -1,7 +1,7 @@
 // The single reactive app store and its actions. UI reads it; actions persist via repo + scheduleSave.
 // Floor actions and entity edits go through editor/commands.ts.
 import {validName,validDescription,nameError} from './names'
-import { assertOpeningFits } from './model'
+import { assertOpeningFits, type OpeningReview } from './model'
 import { reactive, computed } from 'vue'
 import type { Floor, Project, Vec2 } from '@/types'
 import type { View, FloorVisibility } from '@/scene/viewport'
@@ -77,7 +77,7 @@ export const store = reactive({
     saveTemplate: false,
     /** Bumped to frame the active floor in the viewport. */
     fit: 0,
-    review: null as null | {polygon:Vec2[];name:string;floorId:string},
+    review: null as null | { polygon: Vec2[]; name: string; floorId: string; opening?: OpeningReview; lines?: Vec2[][]; color?: string },
     highlight: '',
     focus: null as null | Vec2[],
     export: null as null | 'png' | 'glb' | 'pdf',

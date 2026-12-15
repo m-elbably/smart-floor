@@ -34,6 +34,7 @@ export async function runTurn(
   ui: TurnUI,
   signal: AbortSignal,
   policy: {
+    route?: { definition: ToolDefinition; choose(args: unknown): void }
     readOnly?: boolean
     tools: ToolDefinition[]
     prepare(call: Call): Proposal | { result: object; inspection: string }
@@ -42,7 +43,8 @@ export async function runTurn(
     correction(call: Call, canRetry: boolean): string | object | undefined
   }
 ) {
-  const { tools, prepare } = policy
+  const { route, prepare } = policy
+  const tools = route ? [...policy.tools, route.definition] : policy.tools
   let stale = false
   // Catch change-and-back, including project switches and undo, while a request is pending.
   const stop = watch(
@@ -51,6 +53,7 @@ export async function runTurn(
       const { units, floorHeight, slab, wallInterior, wallExterior } = store.settings
       return [
         store.view === 'walk',
+        ...(route ? [store.selection, store.projects, store.customTemplates] : []),
         data?.project.id,
         data?.project.name,
         data?.project.updatedAt,
@@ -91,7 +94,7 @@ export async function runTurn(
         messages,
         tools,
         signal,
-        inspection !== undefined && policy.readOnly ? 'text' : 'auto'
+        inspection !== undefined && policy.readOnly ? 'text' : route && i === 0 ? 'route' : 'auto'
       )
       checkReply(reply)
       const { text, call, more, usage } = reply
@@ -106,6 +109,12 @@ export async function runTurn(
         )
       }
       fresh()
+      if (route && call && call.name === route.definition.function.name) {
+        if (i || more?.length) throw Error('Choose one editor action at a time.')
+        route.choose(call.args)
+        ui.event?.('Selected editor workflow', 'tool')
+        return ''
+      }
       const unavailable = policy.unavailable(call)
       if (unavailable) return unavailable
       if (!call) {

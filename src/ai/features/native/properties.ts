@@ -52,6 +52,13 @@ function propertyRequest(text: string, focus?: Focus) {
     /^(?:set|change) (?:that|the previous|this) room['’]s floor(?: (?:material|finish))?/i,
     'set floor material for previous room'
   )
+  text = text
+    .trim()
+    .replace(/[.!?]$/, '')
+    .replace(
+      /^(?:please )?(?:set|change) (?!its |floor )(?:the )?(.+?)(?:['’]s)? floor(?: (?:material|finish))?(?: to (.+))?$/i,
+      (_, name, material) => 'set floor material for ' + name + (material ? ' to ' + material : '')
+    )
   const match =
     /^(?:please )?(rename room|(?:set|change) (?:its |the )?(?:floor (?:material|finish)|wall colou?r|ceiling))(?: (.*))?$/i.exec(
       text.trim().replace(/[.!?]$/, '')
@@ -84,6 +91,15 @@ function propertyRequest(text: string, focus?: Focus) {
   const patch: Record<string, string> = {}
   if (matches.length === 1) patch.target = matches[0].id
   if (parts) patch[key] = key === 'name' ? parts[2] : parts[2].toLowerCase()
+  if (key === 'floorMaterial' && parts) {
+    const singular = patch[key].replace(/s$/, '')
+    if (Object.hasOwn(FLOOR_MATERIALS, singular)) patch[key] = singular
+    if (matches.length === 1 && matches[0].floorMaterial === patch[key])
+      return {
+        kind: 'message' as const,
+        answer: matches[0].name + ' already has ' + FLOOR_MATERIALS[patch[key]].label + ' flooring. No changes made.'
+      }
+  }
   return start(tool, patch)
 }
 export const routeProperties: Route = (text, { focus }) => propertyRequest(text, focus)

@@ -3,6 +3,7 @@ import { store, saveSettings, updateProject } from '@/editor/store'
 import { history, undo, redo, updateProjectCmd } from '@/editor/commands'
 import { FLOOR_TABLES } from '@/db/repo'
 import { search } from '@/catalog'
+import { navigateViewport } from '@/editor/tools'
 
 const entries = () =>
   FLOOR_TABLES.flatMap((t) =>
@@ -218,8 +219,42 @@ function workspaceRequest(text: string) {
   const id = shortcuts.get(input)
   return workspace.find((tool) => tool.id === id)
 }
-export function handoff(text: string) {
-  const key = text.trim().toLowerCase().replace(/[.!]$/, '')
+
+const cameras = [
+  ['view_2d', '2d', /^(?:2d(?: view)?|plan view)$/, 'Showing the 2D plan.'],
+  ['view_3d', '3d', /^3d(?: view)?$/, 'Showing the 3D view.'],
+  ['top_view', 'top', /^top view$/, 'Showing the top view in 3D.'],
+  ['front_view', 'front', /^front view$/, 'Showing the front view in 3D.'],
+  ['isometric_view', 'iso', /^isometric(?: view)?$/, 'Showing the isometric view in 3D.'],
+  ['fit_selection', 'selection', /^fit (?:the )?selection$/, 'Fitted the selection on screen.'],
+  [
+    'fit_view',
+    'fit',
+    /^(?:reset (?:the )?(?:camera|view)|fit (?:to screen|(?:the )?(?:entire )?(?:design|floor|view|plan|all)(?: (?:on|to) screen)?))$/,
+    'Fitted the active floor on screen.'
+  ]
+] as const
+
+export function cameraCommands() {
+  return store.data && !store.recovery ? cameras : []
+}
+
+export function cameraRequest(text: string) {
+  const key = text.trim().toLowerCase().replace(/[.!]$/, '').replace(/^(?:switch to|show(?: me)?|go to|use) (?:the )?/, '')
+  return cameraCommands().find(([, , pattern]) => pattern.test(key))
+}
+
+export function applyCamera([, action, , confirmation]: typeof cameras[number]) {
+  if (store.view === 'walk' || store.walkLocked) return 'Exit Walk before changing the camera.'
+  if (action === 'selection') {
+    const targets = new Set(entries().map((entry) => entry.value))
+    if (!store.selection.length || !store.selection.every((id) => targets.has(id)))
+      return 'Select something on this floor first.'
+  }
+  return navigateViewport(action) ? confirmation : 'The requested view is unavailable. Check the editor and try again.'
+}
+
+export function handoffs() {
   const home = [
     'settings',
     'import project',
@@ -235,10 +270,6 @@ export function handoff(text: string) {
     'settings',
     'save project',
     'measure',
-    'top view',
-    'front view',
-    'isometric view',
-    'fit selection',
     'export png',
     'export glb',
     'export pdf',
@@ -247,7 +278,12 @@ export function handoff(text: string) {
     'export svg',
     'export project'
   ]
-  if ((store.data ? editor : home).includes(key) && !store.recovery) return key
+  return store.recovery ? [] : store.data ? editor : home
+}
+export function handoff(text: string) {
+  const key = text.trim().toLowerCase().replace(/[.!]$/, '')
+  const action = key.replace(/ the project$/, ' project')
+  if (handoffs().includes(action)) return action
 }
 
 export const routeWorkspace: Route = (text) => {

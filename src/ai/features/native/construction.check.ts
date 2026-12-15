@@ -11,6 +11,7 @@ await openDb()
 openProject(createProject('Synthetic').id)
 const d = store.data!
 function apply(intent: string, values: Values) {
+  const d = store.data!
   const draft = localPlan(intent)!.draft!
   draft.values = { ...draft.values, ...values }
   const { tool, missing } = resolve(draft)
@@ -280,3 +281,194 @@ const rotated = resolveTool('rotate_selection').prepare({ rotation: 90, x: 0, y:
 execute(rotated.command!)
 assert.deepEqual([store.data!.items[0].x, store.data!.items[0].y], [-10, 10])
 undo()
+
+// A split host must have one complete cutout. Check plan geometry on both sides.
+import { rotateSelectionCmd } from '@/editor/rotate'
+import { inspect } from './readers'
+openProject(createProject('Shared wall').id)
+const layout = store.data!
+const a = addRoom(rectOf([0, 0], [6, 4]))
+const b = addRoom(rectOf([0, 4], [3, 8]))
+const windowTool = resolveTool('add_window')
+assert.throws(() => windowTool.prepare({ host: a.id + '/2', along: 3, preset: 'standard' }), /wall piece/)
+for (const [host, along, side] of [
+  [a.id + '/2', 4.5, -1],
+  [b.id + '/0', 1.5, 1]
+] as const)
+  for (const hinge of ['left', 'right'])
+    for (const swing of ['in', 'out'])
+      for (const preset of ['single', 'double', 'opening']) {
+        const change = resolveTool('add_door').prepare({ host, along, preset, hinge, swing })
+        const arcs = change.opening!.arcs
+        assert.equal(arcs.length, preset === 'opening' ? 0 : preset === 'double' ? 2 : 1)
+        for (const arc of arcs) {
+          assert.equal(arc.length, 18)
+          const [x, y] = arc[17]
+          assert.equal(Math.sign(arc[16][1] - y), side * (swing === 'in' ? 1 : -1))
+          if (preset === 'single') assert.equal(Math.sign(x - 1.5), side * (hinge === 'left' ? -1 : 1))
+          assert(Math.abs(Math.abs(arc[16][1] - y) - (preset === 'double' ? 0.8 : 0.9)) < 1e-6)
+        }
+        execute(change.command!)
+        assert.equal(layout.openings[0].along, along)
+        undo()
+      }
+const doorChange = resolveTool('add_door').prepare({
+  host: b.id + '/0',
+  along: 1.5,
+  preset: 'single',
+  hinge: 'right',
+  swing: 'out'
+})
+execute(doorChange.command!)
+const windowChange = windowTool.prepare({ host: a.id + '/0', along: 1, preset: 'standard', sill: 0.65 })
+assert.equal(windowChange.opening!.sill, 0.65)
+assert.equal(windowChange.opening!.wallHeight, layout.floors[0].height)
+execute(windowChange.command!)
+store.selection = layout.openings.map((o) => o.id)
+const ids = store.selection.slice()
+assert.deepEqual(
+  multi
+    .fields({})[0]
+    .options!.map((o) => o.value)
+    .sort(),
+  ['height', 'width']
+)
+assert.throws(() => multi.prepare({ property: 'sill', sill: 0.2 }))
+const unchanged = JSON.stringify(layout)
+assert.throws(() => multi.prepare({ property: 'height', height: 2.5 }))
+assert.equal(JSON.stringify(layout), unchanged)
+edit(ids, 'width', 2)
+assert.equal(layout.openings[1].along, 1.05)
+edit(ids, 'height', 1.4)
+assert(layout.openings.every((o) => o.width === 2 && o.height === 1.4))
+assert.equal(layout.openings[1].sill, 0.65)
+assert.equal(layout.openings[0].props.swing, 'out')
+for (const selection of [ids, [ids[0]], [ids[0], a.id]]) {
+  store.selection = selection
+  for (const rotation of [0, 45, 360]) {
+    assert.equal(rotateSelectionCmd(rotation), null)
+    assert.throws(() => resolveTool('rotate_selection').prepare({ rotation }))
+  }
+}
+store.selection = [a.id, b.id, ...ids]
+assert.equal(rotateSelectionCmd(0), null)
+assert(rotateSelectionCmd(90))
+const groupTurn = resolveTool('rotate_selection').prepare({ rotation: 90, x: 0, y: 0 })
+assert.equal(groupTurn.lines!.length, 4) // second room, two openings and one swing
+assert.equal(groupTurn.lines!.filter((line) => line.length === 18).length, 1)
+execute(groupTurn.command!)
+assert.deepEqual(groupTurn.polygon, layout.rooms[0].polygon)
+undo()
+assert.match(inspect('measure room details')!, /6.0000 m · 0.0°/)
+assert.match(inspect('measure walls')!, /90.0°/)
+store.settings.units = 'imperial'
+assert.match(inspect('measure room details')!, /19' 8¼" · 0.0°/)
+assert.match(inspect('list floor summary')!, /rooms 2 · doors 1 · windows 1/)
+import { floorWalls } from '@/editor/model'
+import { solve, stairwellHoles, toPlan } from '@/editor/stairs'
+import { onStair } from '@/editor/walkmath'
+import { lerp } from '@/editor/geometry'
+import { newDatabase } from '@/db/sqlite'
+import { exportDb } from '@/db/repo'
+store.settings.units = 'metric'
+const oldWindow = layout.openings[1]
+apply('Add wall', { kind: 'wall', x: -2, y: -2, x2: 8, y2: -2 })
+const free = layout.walls[0].id
+apply('Edit window', { target: oldWindow.id, host: free, preset: 'standard', sill: 0.8, along: 3 })
+assert.deepEqual(layout.openings[1].host, { wallId: free })
+undo()
+assert.deepEqual(layout.openings[1], oldWindow)
+const originalDoor = layout.openings[0]
+const rehost = { target: originalDoor.id, host: a.id + '/2', along: 4.5, preset: 'double', hinge: 'left', swing: 'in' }
+apply('Edit door', rehost)
+assert.deepEqual(layout.openings[0].host, { roomId: a.id, edge: 2 })
+assert.throws(() => windowTool.prepare({ host: b.id + '/0', along: 1.5, preset: 'standard' }), /overlap/i)
+const hasShared = () =>
+  floorWalls(layout, a.floorId, store.settings).some(
+    (w) => w.hosts.length === 2 && w.thickness === store.settings.wallInterior
+  )
+assert(hasShared())
+apply('Retype room', { target: b.id, kind: 'outdoor' })
+assert(!hasShared())
+assert.equal(layout.openings[0].preset, 'double')
+undo()
+assert(hasShared())
+undo()
+assert.deepEqual(layout.openings[0], originalDoor)
+const concave = '-8,-1;-3,-1;-3,1;-5,1;-5,5;-8,5'
+apply('Add polygon room', { points: concave, kind: 'office', name: 'Study' })
+const study = layout.rooms.at(-1)!
+apply('Add window', { host: study.id + '/0', along: 2, preset: 'standard' })
+const prior = layout.openings.at(-1)!
+apply('Reshape room', { target: study.id, points: '-8,-1;-3,-1;-3,2;-6,2;-6,5;-8,5' })
+assert.deepEqual(layout.openings.at(-1), prior)
+assert.throws(() => reshaping.prepare({ target: study.id, points: '-8,-1;-3,5;-8,5;-3,-1' }))
+const stairs = { kind: 'straight', rotation: 0, x: 1, y: 1, steps: 5 }
+assert.match(stairsTool.prepare(stairs).label, /No upper floor/)
+addFloor('above')
+store.activeFloorId = a.floorId
+for (const kind of ['straight', 'U', 'L', 'spiral'])
+  for (const right of ['on', 'off'])
+    for (const rail of kind === 'spiral' ? [{}] : [{ left: 'on' }, { left: 'off' }]) {
+      const v = { ...stairs, kind, right, ...(rail as Values), steps: 20, going: 0.16 }
+      const change = stairsTool.prepare(v)
+      assert(change.label.includes(layout.floors[1].name))
+      assert((change.after as { warnings: string[] }).warnings.length)
+      execute(change.command!)
+      const stair = layout.stairs[0]
+      const params = stair.params
+      const [lower, upper] = layout.floors
+      const rise = upper.elevation - lower.elevation
+      const solution = solve(stair.kind, params, rise)
+      const walk = toPlan(stair, solution.walk)
+      const footprint = toPlan(stair, solution.footprint)
+      assert.deepEqual(footprint, change.polygon)
+      const runs = [{ footprint, walk, base: lower.elevation, rise, lowerFloorId: lower.id, upperFloorId: upper.id }]
+      assert.equal(onStair(lerp(walk[0], walk[1], 0.1), runs)?.floorId, lower.id)
+      assert.equal(onStair(lerp(walk.at(-2)!, walk.at(-1)!, 0.9), runs)?.floorId, upper.id)
+      assert(
+        stairwellHoles(
+          rectOf([-10, -10], [10, 10]),
+          solution.pieces.map((pc) => toPlan(stair, pc))
+        ).length
+      )
+      assert.equal(params.railRight, right === 'on')
+      if ('left' in rail) assert.equal(params.railLeft, rail.left === 'on')
+      assert.equal(layout.floors.length, 2)
+      undo()
+    }
+const reopened = await newDatabase(exportDb(useDb()))
+assert.deepEqual(loadProject(reopened, layout.project.id), layout)
+reopened.close()
+
+import { prepare as prepareRectangle } from '../floor-planning/registry'
+import { canRotateSelection } from '@/editor/rotate'
+openProject(createProject('Protect existing cutout').id)
+const main = addRoom(rectOf([0, 0], [6, 4]))
+apply('Add window', { host: main.id + '/2', along: 3, preset: 'standard' })
+store.selection = [store.data!.openings[0].id]
+assert(!canRotateSelection())
+const adjacentRoom = { name: 'North', kind: 'living', points: '0,4;3,4;3,8;0,8' }
+assert.throws(() => resolveTool('polygon_room').prepare(adjacentRoom), /wall piece/)
+assert.throws(() => addRoom(rectOf([0, 4], [3, 8])), /wall piece/)
+assert.throws(
+  () =>
+    prepareRectangle({
+      name: 'add_rectangular_room',
+      args: { name: 'North', type: 'living', x: 0, y: 4, width: 3, length: 4 }
+    }),
+  /wall piece/
+)
+const remote = addRoom(rectOf([10, 4], [13, 8]))
+store.selection = [remote.id]
+const north = selectionClip()
+assert(north)
+assert.throws(() => pasteCommand(north, [1.5, 6]), /wall piece/)
+assert.equal(store.data!.rooms.length, 2)
+
+import { onToolKey, setTool } from '@/editor/tools'
+import '@/editor/tools/select'
+setTool('select')
+store.selection = [store.data!.openings[0].id]
+assert(onToolKey({ key: 'r' } as KeyboardEvent))
+assert.equal(store.tool, 'select')

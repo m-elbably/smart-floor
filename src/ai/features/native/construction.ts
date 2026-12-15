@@ -6,19 +6,26 @@ import {
   choice,
   numberField,
   point,
-  options,
   requireTarget,
   textField,
   type DesignTool
 } from './domain'
 import { store } from '@/editor/store'
-import { makeOpening, makeWall } from '@/editor/construction'
+import { makeWall } from '@/editor/construction'
 import { type Command, batch, updateEntity, removeEntity, addEntity } from '@/editor/commands'
 import { roomCommand } from '@/editor/rooms'
 import type { Values } from '../../a2ui/protocol'
-import { ensureCCW, area, isSimple, add, scale, norm, sub, dist, interiorsOverlap } from '@/editor/geometry'
-import { assertOpeningFits, floorWalls, hostLine, openingOnWall, refitOpenings } from '@/editor/model'
-import { ROOM_KINDS, DOOR_PRESETS, WINDOW_PRESETS } from '@/editor/presets'
+import { ensureCCW, area, isSimple, add, dist, interiorsOverlap } from '@/editor/geometry'
+import { assertOpeningFits, floorWalls, openingReview, openingSegment, refitOpenings } from '@/editor/model'
+import {
+  openingCandidate,
+  openingFields,
+  openingStart,
+  openingReply,
+  openingRoom,
+  selectedPiece
+} from './openingPlacement'
+import { ROOM_KINDS } from '@/editor/presets'
 import type { Opening, OpeningHost, Vec2 } from '@/types'
 import type { ProjectData } from '@/db/repo'
 import { roomOptions } from './properties'
@@ -229,19 +236,8 @@ const wallOps = ['add', 'edit', 'remove'].map(
     }
   })
 )
-function hosts() {
-  const walls = floorWalls(store.data!, store.activeFloorId, store.settings)
-  const map = new Map<string, OpeningHost>()
-  for (const w of walls)
-    for (const h of w.wallId ? [{ wallId: w.wallId }] : w.hosts) {
-      const key = 'wallId' in h ? h.wallId : h.roomId + '/' + h.edge
-      map.set(key, h)
-    }
-  return map
-}
 const openings = (['door', 'window'] as const).flatMap((kind) =>
   ['add', 'edit', 'remove'].map((verb): DesignTool => {
-    const presets = kind === 'door' ? DOOR_PRESETS : WINDOW_PRESETS
     return {
       id: verb + '_' + kind,
       prefill:
@@ -249,8 +245,10 @@ const openings = (['door', 'window'] as const).flatMap((kind) =>
           ? (id) => {
               const o = requireTarget(store.data!.openings, id)
               const host = 'wallId' in o.host ? o.host.wallId : o.host.roomId + '/' + o.host.edge
+              const values = { host, along: o.along }
               return {
-                host,
+                room: openingRoom(values)!,
+                host: selectedPiece(values)?.value ?? host,
                 along: o.along,
                 preset: o.preset,
                 width: o.width,
@@ -277,73 +275,32 @@ const openings = (['door', 'window'] as const).flatMap((kind) =>
                   .map((o) => ({ value: o.id, label: o.preset + ' · ' + o.id }))
               )
             ]),
-        ...(verb === 'remove'
-          ? []
-          : [
-              {
-                ...choice(
-                  'host',
-                  'Host edge',
-                  [...hosts()].map(([value, h]) => ({
-                    value,
-                    label:
-                      ('roomId' in h
-                        ? store.data!.rooms.find((r) => r.id === h.roomId)?.name + ' edge ' + h.edge
-                        : 'Wall') +
-                      ' · ' +
-                      hostLine(store.data!, h)?.join(' → ')
-                  }))
-                ),
-                resets: ['along']
-              },
-              {
-                ...choice('preset', 'Preset', [...options(presets), { value: 'custom', label: 'Custom' }]),
-                resets: ['width', 'height', 'sill', 'hinge', 'swing']
-              },
-              numberField('along', 'Center from edge start (m)', 0),
-              { ...numberField('width', 'Override width (m)', 0.3, 6), optional: v.preset !== 'custom' },
-              { ...numberField('height', 'Override height (m)', 0.3, 4), optional: v.preset !== 'custom' },
-              ...(kind === 'door'
-                ? [
-                    { ...enumField('hinge', 'Hinge', ['left', 'right']), optional: v.preset === 'opening' },
-                    { ...enumField('swing', 'Swing', ['in', 'out']), optional: v.preset === 'opening' }
-                  ]
-                : [{ ...numberField('sill', 'Sill (m)', 0, 3), optional: true }])
-            ])
+        ...(verb === 'remove' ? [] : openingFields(kind, v))
       ],
+      reconcile(next, previous, patch) {
+        if (patch.host === '' && previous.host) {
+          delete next.host
+          delete next.along
+        }
+        if (patch.host && !patch.room && !previous.room) next.room = openingRoom(next)!
+        if (patch.preset === 'opening') {
+          delete next.hinge
+          delete next.swing
+        }
+      },
       prepare(v) {
         const d = store.data!,
           old = verb === 'add' ? undefined : requireTarget(d.openings, v.target)
         const label = verb + ' ' + kind
         if (old && verb === 'remove') return { label, before: old, command: removeEntity('openings', old.id) }
-        const host = hosts().get(String(v.host))!
-        const p =
-          v.preset === 'custom'
-            ? { width: +v.width, height: +v.height, sill: Number(v.sill ?? 0), label: 'Custom' }
-            : presets[String(v.preset)]
-        const o = makeOpening(
-          kind,
-          String(v.preset),
-          p,
-          host,
-          +v.along,
-          kind === 'door' && v.preset !== 'opening' ? { hinge: v.hinge, swing: v.swing } : {}
-        )
-        o.width = Number(v.width ?? p.width)
-        o.height = Number(v.height ?? p.height)
-        o.sill = Number(v.sill ?? p.sill)
-        if (o.width !== p.width || o.height !== p.height) o.preset = 'custom'
-        if (old) o.id = old.id
-        assertFits(d, o)
+        const { o, on, location } = openingCandidate(kind, v)
         const { id, floorId, ...after } = o
-        const on = openingOnWall(d, o, floorWalls(d, o.floorId, store.settings))!
         return {
-          label,
+          label: label + ' · ' + location,
           before: old,
           after,
-          polygon: [-1, 1].map((side) =>
-            add(on.wall.a, scale(norm(sub(on.wall.b, on.wall.a)), on.center + (side * o.width) / 2))
-          ),
+          opening: openingReview(d, o, on),
+          polygon: openingSegment(on, o.width),
           createdId: old ? undefined : id,
           command: old ? updateEntity('openings', id, after) : addEntity('openings', o)
         }
@@ -362,7 +319,20 @@ export function previewEdits(command: Command) {
   return next
 }
 
-export const routeConstruction: Route = (text) => {
+export const routeConstruction: Route = (text, { task }) => {
+  const opening =
+    /^(?:add|create|draw|place|install|put in) (?:a |an |the )?(?:(\w+) )?(door|window)(?: (?:to|in|for|on|into) .+)?[.!]?$/i.exec(
+      text
+    )
+  if (opening) {
+    const kind = opening[2].toLowerCase() === 'door' ? 'door' : 'window'
+    const patch = openingStart(kind, text)
+    if (!opening[1] || patch.preset) return start(openings.find((tool) => tool.id === 'add_' + kind)!, patch)
+  }
+  if (task && /^(add|edit)_(door|window)$/.test(task.operation)) {
+    const result = openingReply(task.operation.endsWith('door') ? 'door' : 'window', task.values, text)
+    if (result) return result
+  }
   if (/^(?:edit|remove|delete|move|resize) (?:the )?opening[.!]?$/i.test(text))
     return { kind: 'message', answer: 'Specify door or window and the action.' }
   const vertex = /^(insert|move|remove|delete) (?:a |the )?(?:room )?(corner|vertex|edge)[.!]?$/i.exec(text)

@@ -41,12 +41,13 @@ Use these short requests to open deterministic controls. Current labels and IDs 
 | Catalog | Show sofas, Add furniture, Move furniture, Rotate furniture, Rename furniture, Elevate furniture, Resize furniture, Recolor furniture, Remove furniture, List favorites, Edit favorites, List recent items |
 | Templates | List templates, Stamp template, Save template, Delete template |
 | Selection | Select entity, Box select, Edit selection, Move selection, Rotate selection, Copy, Cut, Paste, Duplicate selection, Delete selection, Undo, Redo |
-| Workspace | Measure, Walk, Change view, Fit selection, Top view, Front view, Isometric view, Change units, Change theme, Change defaults, Settings |
+| Direct camera navigation | Switch to 2D view, Switch to 3D view, Reset the camera, Fit the entire design on screen, Fit selection, Top view, Front view, Isometric view |
+| Workspace | Measure, Walk, Change view, Change units, Change theme, Change defaults, Settings |
 | Files | Save project, Import project, Export project, Export PNG, Export GLB, Export PDF, Export SVG, Export DXF, Export CSV |
 
 Enter a complete ordered polygon as `0,0;6,0;6,4;0,4`. Reshaping uses a replacement outline. If an opening would be lost, move or remove it explicitly first. Stairs can be placed without an upper floor. Review the rise and warnings. Floor duplication copies rooms, free walls and openings. Templates, settings and native file or project controls have different history boundaries from design edits.
 
-The model receives only an eligible subset of project inspection, project creation and rectangle proposal tools. Other editor requests run through local routing. Automatic arrangement, relative placement and free-form multi-step design are outside this phase.
+With a checked model, you can describe an operation in your own words. For example, “Could we put in another storey upstairs?” can open the floor form. Smart Floor handles recognized shortcuts and form replies locally. For unresolved requests the model can choose a workflow, reader, camera action or handoff available in this workspace. Check the selected action and supply any missing details before approval. Automatic arrangement, relative placement and free-form multi-step design are outside this phase.
 
 ## Short replies
 

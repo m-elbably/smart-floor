@@ -2,7 +2,7 @@
 import type { Item, Opening, Room, Stair, Vec2, Wall, Zone } from '@/types'
 import { store, activeFloor, notify } from './store'
 import { execute, batch, addEntity, removeEntity, locate, type Command } from './commands'
-import { assertOpeningFits } from './model'
+import { assertOpeningFits, protectCutouts } from './model'
 import { add, bbox, lerp, sub } from './geometry'
 
 interface Clip {
@@ -64,6 +64,7 @@ export function pasteCommand(clip:Clip,at?:Vec2){
   const cmds: Command[] = []
   const rooms = clip.rooms.map(r => ({ ...clone(r), id: nid(r.id), floorId, polygon: r.polygon.map(p => add(p, offset)) }))
   const walls = clip.walls.map(w => ({ ...clone(w), id: nid(w.id), floorId, a: add(w.a, offset), b: add(w.b, offset) }))
+  protectCutouts(store.data!, rooms, store.settings)
   for (const r of rooms) cmds.push(addEntity('rooms', r))
   for (const w of walls) cmds.push(addEntity('walls', w))
   for (const s of clip.stairs) cmds.push(addEntity('stairs', { ...clone(s), id: nid(s.id), floorId, x: s.x + offset[0], y: s.y + offset[1] }))

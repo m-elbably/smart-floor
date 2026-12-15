@@ -12,6 +12,15 @@ import { registerTool, type PlanEvent } from './index'
 import { stampCommand,templatePoint,addRoom, rectOf, MIN_ROOM_SIDE as MIN } from '../rooms'
 import { createEntry } from './entry'
 
+import { SplitOpening } from '../model'
+
+function placeRoom(place: () => void) {
+  try { place() } catch (error) {
+    if (!(error instanceof SplitOpening)) throw error
+    notify(error.message)
+  }
+}
+
 const units = () => store.settings.units
 const edgeLabels = (poly: Vec2[], closed: boolean): Shape[] =>
   poly.slice(0, closed ? poly.length : poly.length - 1).map((p, i) => {
@@ -30,7 +39,7 @@ const edgeLabels = (poly: Vec2[], closed: boolean): Shape[] =>
     const w = Math.abs(end[0] - start![0])
     const d = Math.abs(end[1] - start![1])
     if (w < MIN || d < MIN) notify(`Rooms must be at least ${format(MIN, units())} wide`)
-    else addRoom(rectOf(start!, end))
+    else placeRoom(() => addRoom(rectOf(start!, end)))
     cancel()
   }
   function cancel() {
@@ -165,7 +174,7 @@ export function polygonTool(spec: PolygonToolSpec) {
   })
 }
 
-polygonTool({ id: 'polygon', done: poly => addRoom(poly) })
+polygonTool({ id: 'polygon', done: poly => placeRoom(() => addRoom(poly)) })
 
 // ---------- template stamp ----------
 {
@@ -183,9 +192,12 @@ polygonTool({ id: 'polygon', done: poly => addRoom(poly) })
     up(e) {
       if (e.moved || !cur) return
       const t = currentTemplate()
-      const {command,room}=stampCommand(t,cur,turns)
-      execute(command)
-      store.selection=[room.id]
+      const center = cur
+      placeRoom(() => {
+        const { command, room } = stampCommand(t, center, turns)
+        execute(command)
+        store.selection = [room.id]
+      })
     },
     key(e) {
       if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) return (turns = (turns + 1) % 4), true

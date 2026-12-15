@@ -1,4 +1,5 @@
 import {
+  requireTarget,
   enumField,
   start,
   type Route,
@@ -12,6 +13,8 @@ import {
 } from './domain'
 import { boxSelection } from '@/editor/box'
 import { batch, locate } from '@/editor/commands'
+import { fitAlong, hostLine } from '@/editor/model'
+import { dist } from '@/editor/geometry'
 import { store } from '@/editor/store'
 import { construction, previewEdits } from './construction'
 import { roomTools } from './properties'
@@ -52,10 +55,10 @@ function editable() {
   if (!table || new Set(ids).size !== ids.length || ids.some((id) => locate(id)?.t !== table || !here(locate(id)!.e)))
     return []
   const targets = ids.map((id) => ({ target: id }))
-  const choices: { field: Field; tool: DesignTool; rows: Values[] }[] = []
-  function allow(id: string, rows: Values[], keys: string[]) {
-    const tool = adapters.find((a) => a.id === id)!
-    const lists = rows.map((row) => tool.fields(row))
+  const choices: { field: Field; tools: DesignTool[]; rows: Values[] }[] = []
+  function allow(id: string | string[], rows: Values[], keys: string[]) {
+    const tools = rows.map((_, i) => adapters.find((a) => a.id === (Array.isArray(id) ? id[i] : id))!)
+    const lists = rows.map((row, i) => tools[i].fields(row))
     for (const key of keys) {
       const shared = lists.map((list) => list.find((f) => f.key === key)).filter((f): f is Field => !!f)
       const first = shared[0]
@@ -77,7 +80,7 @@ function editable() {
         field.max = Math.min(...shared.map((f) => f.max!))
         if (field.min > field.max) continue
       }
-      choices.push({ field, tool, rows })
+      choices.push({ field, tools, rows })
     }
   }
   if (table === 'rooms') {
@@ -118,18 +121,19 @@ function editable() {
   } else if (table === 'openings') {
     const selected = ids.map((id) => d.openings.find((o) => o.id === id)!)
     const kind = selected[0].kind
-    if (selected.every((o) => o.kind === kind))
-      allow(
-        'edit_' + kind,
-        selected.map((o) => {
-          const host = 'wallId' in o.host ? o.host.wallId : o.host.roomId + '/' + o.host.edge
-          const row: Values = { target: o.id, host, along: o.along, preset: o.preset, width: o.width, height: o.height }
-          if (kind === 'window') row.sill = o.sill
-          else Object.assign(row, { hinge: o.props.hinge ?? 'left', swing: o.props.swing ?? 'in' })
-          return row
-        }),
-        ['preset', 'height', 'width', 'hinge', 'swing', 'sill']
-      )
+    allow(
+      selected.map((o) => 'edit_' + o.kind),
+      selected.map((o) => {
+        const host = 'wallId' in o.host ? o.host.wallId : o.host.roomId + '/' + o.host.edge
+        const row: Values = { target: o.id, host, along: o.along, preset: o.preset, width: o.width, height: o.height }
+        if (o.kind === 'window') row.sill = o.sill
+        else Object.assign(row, { hinge: o.props.hinge ?? 'left', swing: o.props.swing ?? 'in' })
+        return row
+      }),
+      selected.every((o) => o.kind === kind)
+        ? ['preset', 'height', 'width', 'hinge', 'swing', 'sill']
+        : ['height', 'width']
+    )
   }
   return choices
 }
@@ -150,7 +154,7 @@ export const editSelection: DesignTool = {
     fields[0].resets = [...all.map((c) => c.field.key), 'depth']
     if (option) {
       fields.push(option.field)
-      if (option.tool.id === 'change_zone' && v.kind === 'pool')
+      if (option.tools[0].id === 'change_zone' && v.kind === 'pool')
         fields.push(numberField('depth', 'Pool depth (m)', 0.3, 4))
     }
     return fields
@@ -158,9 +162,22 @@ export const editSelection: DesignTool = {
   prepare(v) {
     const option = editable().find((c) => c.field.key === v.property)
     if (!option) throw Error('Choose a compatible selection.')
-    const { tool, rows } = option
+    const { tools, rows } = option
     const { property, ...patch } = v
-    const changes = rows.flatMap((row) => {
+    const changes = rows.flatMap((row, i) => {
+      const tool = tools[i]
+      if ((tool.id === 'edit_door' || tool.id === 'edit_window') && (property === 'width' || property === 'height')) {
+        const data = store.data!
+        const opening = requireTarget(data.openings, row.target)
+        const along = fitAlong(
+          opening.along,
+          Number(patch.width ?? opening.width),
+          dist(...hostLine(data, opening.host)!)
+        )
+        if (along === null) throw Error('That size does not fit on the wall.')
+        row.along = along
+        row.preset = 'custom'
+      }
       if (property === 'preset' && patch.preset !== 'custom') {
         delete row.width
         delete row.height

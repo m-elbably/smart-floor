@@ -19,7 +19,9 @@ export function projectContext() {
   }
 }
 
-export function summary() {
+export function summary(routingOnly = false) {
+  // The form resolves targets. A partial inventory can make a model reject an otherwise valid workflow.
+  if (routingOnly) return { open: !!store.data }
   const context = projectContext()
   // Large projects stay inspectable through the local, paged readers. Never
   // send a truncated polygon or describe a partial room list as complete.

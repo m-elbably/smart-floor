@@ -48,6 +48,11 @@ export const choice = (key: string, label: string, options: Choice[]): Field => 
 export const textField = (key: string, label: string): Field => ({ key, label, kind: 'text' })
 export const options = (entries: Record<string, { label: string; color?: string }>) =>
   Object.entries(entries).map(([value, { label, color }]) => ({ value, label, color }))
+export function roomNameMatches(name: string, target: string) {
+  const label = name.toLowerCase()
+  return label === target.toLowerCase() || (/^(?:ال)?ريسبشن$/.test(target) && label === 'reception')
+}
+
 export function requireTarget<T extends { id: string; floorId: string }>(rows: T[], id: unknown) {
   const target = rows.find((r) => here(r) && r.id === id)
   if (!target) throw Error('Choose an existing target on this floor.')

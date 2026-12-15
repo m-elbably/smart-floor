@@ -7,6 +7,7 @@ import { store } from '@/editor/store'
 import { undo, redo } from '@/editor/commands'
 import { DOOR_PRESETS, FLOOR_MATERIALS } from '@/editor/presets'
 import { action, type Values } from '../a2ui/protocol'
+import { live } from '../features/floor-planning/liveRoom'
 import { native } from '../features/native/tasks'
 import { cases, fixture } from '../providers/fixtures'
 import {
@@ -23,6 +24,9 @@ import {
   select,
   choices,
   switchModel,
+  busy,
+  operation,
+  selected,
   disconnect
 } from './session'
 process.chdir('public')
@@ -67,7 +71,8 @@ try {
     }
     const project = 'Case ' + index
     replies = [fixture(s, [{ name: 'create_project', args: { name: project } }]), fixture(s)]
-    await send('Create a project called ' + project, true)
+    await send((index % 2 ? 'Creat project called ' : 'I’d like a new project named ') + project, true)
+    assert(sent[1].includes('create_project'))
     assert.equal(sent.length, 2, 'probe and creation only')
     const d = store.data!
     assert.equal(d.project.name, project)
@@ -107,7 +112,7 @@ try {
     assert(follow.tools.length)
     assert.deepEqual(follow.tools, first.tools)
     if (s.provider === 'claude') assert.equal(follow.tool_choice.type, 'none')
-    if (s.provider === 'openai') assert.equal(follow.tool_choice, 'none')
+    if (s.provider === 'openai' || s.provider === 'lmstudio') assert.equal(follow.tool_choice, 'none')
     if (s.provider === 'gemini') assert.equal(follow.toolConfig.functionCallingConfig.mode, 'NONE')
     if (s.provider === 'claude') {
       assert.deepEqual(
@@ -164,6 +169,66 @@ try {
     assert.equal(d.openings[0].kind, 'door')
     assert.equal(sent.length, count)
     assert.equal(entries(db, messages.value[0].conversationId, 200).filter((e) => e.kind === 'receipt').length, 6)
+    // Free-form routing uses the checked provider once. Draft replies and reviews stay local.
+    const choose = (operation: string) =>
+      fixture(s, [{ name: 'choose_editor_action', args: { operation } }])
+    replies = [choose('add_wall')]
+    await send('Drw a wal', true)
+    assert.equal(native.value?.task.operation, 'add_wall')
+    assert.equal(sent.length, count + 1)
+    assert(sent.at(-1)!.includes('choose_editor_action'))
+    assert.equal(JSON.parse(sent.at(-1)!).temperature, s.provider === 'lmstudio' ? 0 : undefined)
+    assert.equal(JSON.parse(sent[0]).temperature, undefined)
+    assert.equal(JSON.parse(sent[2]).temperature, undefined)
+    assert.equal(follow.temperature, undefined)
+    await send('Cancel')
+    replies = [choose('list windows')]
+    await send('Could you give me an inventory of the windows?', true)
+    assert.equal(sent.length, count + 2)
+    assert.match(messages.value.at(-1)!.body, /windows/i)
+    const theme = store.settings.theme
+    accept = false
+    replies = [choose('theme')]
+    await send('Could you switch to dark mode?', true)
+    assert.match(messages.value.at(-1)!.body, /Rejected/)
+    assert.equal(store.settings.theme, theme)
+    assert.equal(sent.length, count + 3)
+    replies = [choose('rectangular_room')]
+    await send('Could we put a bedroom in here?', true)
+    assert.equal(live.value?.task.type, 'bedroom')
+    assert.equal(live.value?.task.width, undefined)
+    await send('Cancel')
+    replies = [choose('room_floorMaterial')]
+    await send('I want to change the floor finish in my room', true)
+    assert.equal(native.value?.task.operation, 'room_floorMaterial')
+    assert.equal(sent.length, count + 5)
+    await send('Cancel')
+
+    const replacement = 'Forget that, put a new floor upstairs.'
+    const unchanged = JSON.stringify(d)
+    await send('Add a sofa')
+    assert.equal(native.value?.task.operation, 'place_item')
+    replies = [choose('above_floor')]
+    await send(replacement, true)
+    assert.equal(sent.length, count + 6)
+    assert(sent.at(-1)!.includes('choose_editor_action'))
+    assert.equal(native.value?.task.operation, 'above_floor')
+    await send('Cancel')
+    assert.equal(native.value?.task.operation, undefined)
+
+    await send('Add a sofa')
+    await send('Forget that, add a window instead.')
+    assert.equal(native.value?.task.operation, 'add_window')
+    await send('Cancel')
+    ready.value = false
+    await send('Add a sofa')
+    assert.equal(native.value?.task.operation, 'place_item')
+    await send(replacement)
+    assert(!native.value)
+    assert.match(messages.value.at(-1)!.body, /floor controls/)
+    assert.equal(JSON.stringify(d), unchanged)
+    ready.value = true
+    accept = true
     for (let prior = 0; prior < index; prior++) assert(!sent.join('').includes('Case ' + prior))
     assert(!sent.join('').includes('fixture-'))
     assert(!JSON.stringify(messages.value).includes('opaque'))
@@ -176,6 +241,24 @@ try {
   switchModel(first.value)
   assert.equal(config.provider, 'lmstudio')
   assert.equal(config.key, '')
+  // The picker cannot switch mid-turn. Direct configuration edits abort even a non-cooperative transport.
+  select()
+  let finish!: (response: Response) => void
+  globalThis.fetch = async () => new Promise((resolve) => (finish = resolve))
+  input.value = 'What is the current project?'
+  const pending = request('send')
+  assert.equal(operation.value, 'send')
+  switchModel(choices.value.at(-1)!.value)
+  assert.equal(selected.value, first.value)
+  config.model = 'replacement'
+  assert(!ready.value)
+  assert.equal(selected.value, '')
+  finish(Response.json(fixture(cases[0], [read])))
+  await pending
+  assert(!busy.value)
+  assert.equal(operation.value, '')
+  assert.equal(messages.value.at(-1)?.body, 'Request cancelled.')
+  assert(!messages.value.some((row) => row.kind === 'proposal' || row.kind === 'receipt'))
   switchModel(choices.value.at(-1)!.value)
   assert.equal(config.key, cases.at(-1)!.key)
   disconnect()

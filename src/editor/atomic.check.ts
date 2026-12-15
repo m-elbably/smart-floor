@@ -10,8 +10,40 @@ import { attachTools, setTool, onPointer } from './tools'
 import './tools/room'
 
 process.chdir('public')
-const db = await openDb()
+// Fail the first integrity check before publishing a connection. All waiters
+// must see that same failure, and a fresh concurrent attempt must succeed.
+const seed = await newDatabase()
+const prototype: typeof seed = Object.getPrototypeOf(seed)
+seed.close()
+const initialExec = prototype.exec
+let attempts = 0
+try {
+  prototype.exec = function (sql, ...args) {
+    if (sql === 'PRAGMA integrity_check') {
+      attempts++
+      this.close()
+      throw new Error('Synthetic open failure')
+    }
+    return initialExec.call(this, sql, ...args)
+  }
+  const failed = await Promise.allSettled([openDb(), openDb()])
+  for (const result of failed) {
+    assert(result.status === 'rejected')
+    assert.match(result.reason.message, /Synthetic open failure/)
+  }
+  assert.equal(attempts, 1)
+  assert.throws(useDb, /not open/)
+} finally {
+  prototype.exec = initialExec
+}
+const [db, concurrent] = await Promise.all([openDb(), openDb()])
+assert.strictEqual(concurrent, db)
+assert.strictEqual(useDb(), db)
 openProject(createProject('Transaction checks').id)
+// A remounted root must save the same connection used by the bound editor commands.
+const reopened = await openDb()
+assert.equal(reopened === db, true, 'Remount replaced the editor database')
+assert.deepEqual(loadProject(reopened, store.data!.project.id), store.data)
 let dirty = 0
 let saveErrors = 0
 onSaveState(state => {

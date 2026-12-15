@@ -7,7 +7,7 @@ import { lastEvent } from './tools'
 import type { ToolId } from './store'
 
 import { openTemplates } from './templates'
-import { rotateSelection } from './rotate'
+import { canRotateSelection, rotateSelection } from './rotate'
 
 export interface Action {
   id: string
@@ -71,8 +71,8 @@ export const actions: Action[] = [
   { id: 'cut', label: 'Cut', group: 'Edit', icon: 'i-lucide-scissors', keys: ['ctrl+x'], run: cut, enabled: hasSel },
   { id: 'paste', label: 'Paste at cursor', group: 'Edit', icon: 'i-lucide-clipboard-paste', keys: ['ctrl+v'], run: () => paste(lastEvent()?.p) },
   { id: 'duplicate', label: 'Duplicate', group: 'Edit', icon: 'i-lucide-copy-plus', keys: ['ctrl+d'], run: duplicate, enabled: hasSel },
-  { id: 'rotateCw', label: 'Rotate selection clockwise (+15°)', group: 'Edit', icon: 'i-lucide-rotate-cw', run: () => rotateSelection(15), enabled: hasSel },
-  { id: 'rotateCcw', label: 'Rotate selection counter-clockwise (-15°)', group: 'Edit', icon: 'i-lucide-rotate-ccw', run: () => rotateSelection(-15), enabled: hasSel },
+  { id: 'rotateCw', label: 'Rotate selection by +15°', group: 'Edit', icon: 'i-lucide-rotate-cw', run: () => rotateSelection(15), enabled: canRotateSelection },
+  { id: 'rotateCcw', label: 'Rotate selection by −15°', group: 'Edit', icon: 'i-lucide-rotate-ccw', run: () => rotateSelection(-15), enabled: canRotateSelection },
   { id: 'delete', label: 'Delete selection', group: 'Edit', icon: 'i-lucide-trash-2', keys: ['delete', 'backspace'], run: () => deleteSelection(), enabled: hasSel },
   {
     id: 'selectAll',

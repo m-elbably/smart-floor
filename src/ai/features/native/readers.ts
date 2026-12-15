@@ -1,13 +1,14 @@
+import { roomNameMatches } from './domain'
 import { history } from '@/editor/commands'
 import { details } from '../../details'
-import { format, formatArea } from '@/editor/units'
+import { format, formatArea, measurement } from '@/editor/units'
 import { itemLimits } from '@/editor/furniture'
 import { activeFloor, store } from '@/editor/store'
 import { floorWalls } from '@/editor/model'
-import { area, dist, edges } from '@/editor/geometry'
+import { area, edges, insideOutline } from '@/editor/geometry'
 import { summary } from '@/editor/summary'
 import { buildSchedule } from '@/export/schedule'
-import { catalogItem, search } from '@/catalog'
+import { catalogItem, itemFootprint, search } from '@/catalog'
 import { TEMPLATES, FLOOR_MATERIALS } from '@/editor/presets'
 import { bytes } from '@/ai/providers/provider'
 
@@ -15,6 +16,39 @@ const length = (n: number) => format(n, store.settings.units, 4)
 const surface = (n: number) =>
   store.settings.units === 'metric' ? Number(n.toFixed(4)) + ' m²' : formatArea(n, store.settings.units)
 const pageSize = 8
+const topics =
+  'history|view|floor summary|favorites|recent items|project details|zones|garden zones|site|walls|fences|doors|windows|openings|stairs|furniture|items|selection|templates|materials|floor details|room details|quantities|summary|catalog'.split(
+    '|'
+  )
+const reader = new RegExp(
+  String.raw`^(?:show|list|inspect|read|measure) (?:me )?(?:the )?(?:current )?(${topics.join('|')})(?: page ([1-9]\d{0,4}))?[.?!]?$`,
+  'i'
+)
+
+export function readerCommands() {
+  return ['save status', 'show defaults', ...(store.data ? topics.map((topic) => 'list ' + topic) : ['list projects'])]
+}
+
+// A bounded local grammar for floor reports. Unrecognized requests still go to semantic routing.
+function roomQuery(text: string) {
+  const query = text
+    .toLowerCase()
+    .replace(/[.?!؟]$/, '')
+    .replace(/ on (?:this|the current) floor$/, '')
+  const subject = query
+    .replace(/^(?:show|list|measure|give|tell)(?: me)? |^what (?:is|are) /, '')
+    .replace(/^(?:the |all )/, '')
+  if (/^(?:total room area|how many rooms(?: are there| are)?)$/.test(subject)) return { totals: true }
+  if (
+    /^(?:total room areas|room (?:areas?|sizes?)|rooms and their (?:areas|sizes))$/.test(subject) ||
+    /^(?:اعرض (?:لي )?)?مساحة كل غرفة(?: في الدور الحالي)?$/.test(query)
+  )
+    return { totals: false }
+  const named =
+    /^(?:how (?:big|large) is|(?:size|area) of) (?:the )?(.+)$/.exec(subject) ?? /^مساحة (.+?) (?:كام|كم)$/.exec(query)
+  if (named) return { target: named[1] }
+}
+
 export function inspect(text: string) {
   const data = store.data,
     floor = activeFloor.value
@@ -39,13 +73,16 @@ export function inspect(text: string) {
     return bytes(reply) > 12000 ? 'Narrow the project search.' : reply
   }
   if (!data || !floor) return
-  const match =
-    /^(?:show|list|inspect|read|measure) (?:me )?(?:the )?(?:current )?(history|view|floor summary|favorites|recent items|project details|zones|garden zones|site|walls|fences|doors|windows|openings|stairs|furniture|items|selection|templates|materials|floor details|room details|quantities|summary|catalog)(?: page ([1-9]\d{0,4}))?[.?!]?$/i.exec(
+  const match = reader.exec(text)
+  const query = match ? undefined : roomQuery(text)
+  const inventory =
+    /^(?:what|show(?: me)?|list|inspect) (?:the |all )?(?:items|furniture) (?:is |are )?(?:currently )?in (?:the )?(.+?)(?: page ([1-9]\d{0,3}))?[.?!]?$/i.exec(
       text
     )
-  if (!match) return
-  const kind = match[1].toLowerCase(),
-    page = Number(match[2] || 1)
+  if (!match && !query && !inventory) return
+  const kind = inventory ? 'furniture' : match ? match[1].toLowerCase() : 'room details',
+    page = Number(inventory?.[2] || match?.[2] || 1)
+  let heading: string | undefined
   const here = (e: { floorId: string }) => e.floorId === floor.id
   const rows = (): string[] => {
     switch (kind) {
@@ -85,7 +122,19 @@ export function inspect(text: string) {
               ]),
           ...floors
             .filter((f) => kind === 'summary' || f.id === floor.id)
-            .map((f) => f.name + ' · gross ' + surface(f.gross) + ' · room polygons ' + surface(f.net))
+            .map((f) => {
+              const openings = data.openings.filter((o) => o.floorId === f.id)
+              return [
+                f.name,
+                'gross ' + surface(f.gross),
+                'room polygons ' + surface(f.net),
+                'rooms ' + f.rooms.length,
+                'doors ' + openings.filter((o) => o.kind === 'door').length,
+                'windows ' + openings.filter((o) => o.kind === 'window').length,
+                'items ' + data.items.filter((i) => i.floorId === f.id).length,
+                'stairs ' + data.stairs.filter((s) => s.floorId === f.id).length
+              ].join(' · ')
+            })
         ]
       }
       case 'quantities':
@@ -112,21 +161,37 @@ export function inspect(text: string) {
         )
       case 'materials':
         return Object.entries(FLOOR_MATERIALS).map(([id, m]) => m.label + ' · ' + id + ' · ' + m.color)
-      case 'room details':
+      case 'room details': {
+        const { rooms, net } = summary(data, store.settings).floors.find((f) => f.id === floor.id)!
+        if (query?.target) {
+          const target = query.target
+          const matches = rooms.filter((r) => r.id === target || roomNameMatches(r.name, target))
+          heading = 'Room area'
+          if (matches.length !== 1)
+            return [
+              matches.length ? 'Which room? Use the room ID from List room details.' : 'Which room on this floor?'
+            ]
+          return [matches[0].name + ' · ' + surface(matches[0].area)]
+        }
+        heading = 'Total rooms: ' + rooms.length + ' · Total nominal room area: ' + surface(net)
+        if (query?.totals) return []
+        if (query) return rooms.map((r) => r.name + ' · ' + surface(r.area))
+        const byId = new Map(rooms.map((r) => [r.id, r.area]))
         return data.rooms.filter(here).map((r) =>
           [
             r.name,
+            surface(byId.get(r.id)!),
             r.kind,
             r.floorMaterial,
             r.wallColor,
             r.ceiling ? 'ceiling' : 'open',
-            surface(area(r.polygon)),
             edges(r.polygon)
-              .map(([a, b]) => length(dist(a, b)))
+              .map(([a, b]) => measurement(a, b, store.settings.units, 4))
               .join(', '),
             r.id
           ].join(' · ')
         )
+      }
       case 'zones':
       case 'garden zones':
         return data.zones
@@ -148,7 +213,7 @@ export function inspect(text: string) {
             [
               w.kind,
               w.wallId ?? details(w.hosts),
-              length(dist(w.a, w.b)),
+              measurement(w.a, w.b, store.settings.units, 4),
               length(w.height) + ' high',
               length(w.thickness) + ' thick'
             ].join(' · ')
@@ -176,6 +241,15 @@ export function inspect(text: string) {
           .map((s) => [s.id, s.kind, s.x, s.y, s.rotation + '°', details(s.params)].join(' · '))
       case 'items':
       case 'furniture':
+        if (inventory) {
+          const rooms = data.rooms
+            .filter(here)
+            .filter((r) => roomNameMatches(r.name, inventory[1]) || r.id === inventory[1])
+          if (rooms.length !== 1) return ['Choose one room on this floor by name or ID.']
+          const items = data.items.filter(here).filter((i) => insideOutline(itemFootprint(i), rooms[0].polygon))
+          heading = rooms[0].name + ' · Furniture · ' + items.length
+          return items.map((i) => [i.name, catalogItem(i.catalogId)?.name ?? i.catalogId].filter(Boolean).join(' · '))
+        }
         return data.items
           .filter(here)
           .map((i) =>
@@ -226,9 +300,11 @@ export function inspect(text: string) {
         ? 'Library'
         : floor.name
   const result = [
-    scope + ' · ' + kind + ' · ' + values.length,
+    scope + ' · ' + (heading ?? kind + ' · ' + values.length),
     ...list,
-    page * pageSize < values.length ? 'Next: list ' + kind + ' page ' + (page + 1) : ''
+    page * pageSize < values.length
+      ? 'Next: list ' + kind + (inventory ? ' in ' + inventory[1] : '') + ' page ' + (page + 1)
+      : ''
   ]
     .join('\n')
     .trim()

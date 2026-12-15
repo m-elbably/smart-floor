@@ -18,6 +18,8 @@
   },
   "nativeAllowList": [
     "app.*",
+    "clipboard.readText",
+    "clipboard.writeText",
     "net.request",
     "os.getPath",
     "os.showOpenDialog",

@@ -1,4 +1,7 @@
 // Length formatting/parsing. Storage is always metres; imperial is display-only [FR-100].
+import type { Vec2 } from '@/types'
+import { dist } from './geometry'
+
 export type Units = 'metric' | 'imperial'
 
 const M_PER_IN = 0.0254
@@ -16,6 +19,11 @@ export function format(m: number, units: Units, decimals = 2): string {
   const inches = Math.floor((quarters % 48) / 4)
   const inchPart = `${inches}${FRACTIONS[quarters % 4]}"`
   return ft ? `${sign}${ft}' ${inchPart}` : `${sign}${inchPart}`
+}
+
+export function measurement(a: Vec2, b: Vec2, units: Units, decimals = 2) {
+  const degrees = ((Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI + 360) % 360
+  return `${format(dist(a, b), units, decimals)} · ${degrees.toFixed(1)}°`
 }
 
 export function formatArea(m2: number, units: Units): string {

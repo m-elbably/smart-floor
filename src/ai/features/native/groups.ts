@@ -14,7 +14,10 @@ import { store, saveCustomTemplate, deleteCustomTemplate } from '@/editor/store'
 import { ROOM_KINDS, TEMPLATES } from '@/editor/presets'
 import { stampCommand } from '@/editor/rooms'
 import { extractRoomAsTemplate } from '@/editor/templates'
-import { catalogItem } from '@/catalog'
+import { catalogItem, itemFootprint } from '@/catalog'
+import { floorWalls, openingOnWall, openingReview, openingSegment, stairRise } from '@/editor/model'
+import { solve, toPlan } from '@/editor/stairs'
+import type { Vec2 } from '@/types'
 import { deletion, localClip, pasteCommand, saveClip, selectionClip } from '@/editor/clipboard'
 import { getSelectionOrigin, rotateSelectionCmd, translateSelection } from '@/editor/rotate'
 import { locate } from '@/editor/commands'
@@ -106,6 +109,30 @@ export const templates: DesignTool[] = [
     }
   }
 ]
+// Trace the validated result, including carried openings. Never apply a
+// temporary transform to the live scene while approval is pending.
+function transformPlan(next: ReturnType<typeof previewEdits>) {
+  const selected = (e: { id: string }) => store.selection.includes(e.id)
+  const outlines: Vec2[][] = [
+    ...next.rooms.filter(selected).map((r) => r.polygon),
+    ...next.zones.filter(selected).map((z) => z.polygon),
+    ...next.items.filter(selected).map(itemFootprint),
+    ...next.stairs
+      .filter(selected)
+      .map((s) => toPlan(s, solve(s.kind, s.params, stairRise(next, s.floorId, store.settings.slab)).footprint)),
+    ...next.walls.filter(selected).map((w) => [w.a, w.b])
+  ]
+  const [polygon, ...others] = outlines
+  const lines = others.map((p) => (p.length > 2 ? [...p, p[0]] : p))
+  const walls = floorWalls(next, store.activeFloorId, store.settings)
+  for (const o of next.openings) {
+    if (!store.selection.includes('roomId' in o.host ? o.host.roomId : o.host.wallId)) continue
+    const on = openingOnWall(next, o, walls)!
+    lines.push(openingSegment(on, o.width), ...openingReview(next, o, on).arcs)
+  }
+  return { polygon, lines }
+}
+
 export const groupTools = ['copy', 'cut', 'paste', 'duplicate', 'move', 'rotate', 'delete'].map(
   (verb): DesignTool => ({
     id: verb + '_selection',
@@ -157,7 +184,16 @@ export const groupTools = ['copy', 'cut', 'paste', 'duplicate', 'move', 'rotate'
         const pasted = pasteCommand(clip, [+v.x, +v.y])
         const polygons = clip.rooms.map((r) => r.polygon.map((p) => add(p, pasted.offset)))
         for (const p of polygons) checkRoom(p)
-        return { label, after: { source: clip, center: [v.x, v.y] }, polygon: polygons[0], command: pasted.command }
+        return {
+          label,
+          after: { source: clip, center: [v.x, v.y] },
+          polygon: polygons[0],
+          command: pasted.command,
+          onSuccess() {
+            if (verb === 'duplicate') saveClip(clip)
+            store.selection = pasted.ids
+          }
+        }
       }
       if (
         !clip &&
@@ -165,6 +201,9 @@ export const groupTools = ['copy', 'cut', 'paste', 'duplicate', 'move', 'rotate'
         store.selection.some((id) => locate(id)?.t !== 'openings')
       )
         throw Error('Include the host of each opening before transforming a mixed selection.')
+      if (verb === 'rotate' && entities.every((e) => e && 'host' in e))
+        throw Error('Rotate the host, or edit the door hinge and swing directly.')
+      if (verb === 'rotate' && +v.rotation % 360 === 0) throw Error('Choose a nonzero turn.')
       if ((v.x === undefined) !== (v.y === undefined)) throw Error('Provide both pivot coordinates.')
       const pivot = v.x === undefined ? getSelectionOrigin() : ([+v.x, +v.y] as [number, number])
       const command =
@@ -185,7 +224,7 @@ export const groupTools = ['copy', 'cut', 'paste', 'duplicate', 'move', 'rotate'
         label,
         before,
         after: { ...v, pivot: verb === 'rotate' ? pivot : undefined, patches },
-        polygon: moved[0]?.polygon,
+        ...transformPlan(next),
         command
       }
     }

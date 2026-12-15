@@ -14,7 +14,7 @@ import { warningText } from '@/editor/tools/shapes'
 import { format, formatArea } from '@/editor/units'
 import { FLOOR_MATERIALS, ROOM_KINDS, DOOR_PRESETS, WINDOW_PRESETS, ZONE_KINDS, POOL_DEPTH } from '@/editor/presets'
 import { deleteSelection } from '@/editor/clipboard'
-import { rotateSelection, getSelectedEntities } from '@/editor/rotate'
+import { rotateSelection, canRotateSelection } from '@/editor/rotate'
 import type { Item, Opening, Room, Stair, StairParams, Wall } from '@/types'
 import { catalogItem } from '@/catalog'
 import LengthInput from './LengthInput.vue'
@@ -136,10 +136,7 @@ const title = computed(() => {
 const u = () => store.settings.units
 const kindItems = ROOM_KINDS.map(k => ({ value: k as string, label: k[0].toUpperCase() + k.slice(1) }))
 const materialItems = Object.entries(FLOOR_MATERIALS).map(([value, m]) => ({ value, label: m.label }))
-const canRotate = computed(() => {
-  const { rooms, walls, items, stairs, zones, openings } = getSelectedEntities()
-  return rooms.length + walls.length + items.length + stairs.length + zones.length > 0 || openings.some(o => o.kind === 'door')
-})
+const canRotate = computed(canRotateSelection)
 </script>
 
 <template>
@@ -148,11 +145,11 @@ const canRotate = computed(() => {
       <h2 class="font-semibold text-highlighted truncate min-w-0" :title="title">{{ title }}</h2>
       <div class="flex items-center gap-0.5">
         <template v-if="canRotate">
-          <UTooltip text="Rotate 90° CCW" :kbds="['shift', 'r']">
-            <UButton icon="i-lucide-rotate-ccw" color="neutral" variant="ghost" size="sm" aria-label="Rotate counter-clockwise" @click="rotateSelection(-90)" />
+          <UTooltip text="Rotate −90°">
+            <UButton icon="i-lucide-rotate-ccw" color="neutral" variant="ghost" size="sm" aria-label="Rotate by −90°" @click="rotateSelection(-90)" />
           </UTooltip>
-          <UTooltip text="Rotate 90° CW" :kbds="['r']">
-            <UButton icon="i-lucide-rotate-cw" color="neutral" variant="ghost" size="sm" aria-label="Rotate clockwise" @click="rotateSelection(90)" />
+          <UTooltip text="Rotate +90°">
+            <UButton icon="i-lucide-rotate-cw" color="neutral" variant="ghost" size="sm" aria-label="Rotate by +90°" @click="rotateSelection(90)" />
           </UTooltip>
         </template>
         <UTooltip text="Delete" :kbds="['delete']">

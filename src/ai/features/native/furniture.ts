@@ -7,6 +7,7 @@ import {
   numberField,
   point,
   requireTarget,
+  roomNameMatches,
   textField,
   type DesignTool,
   type Field
@@ -14,12 +15,12 @@ import {
 import { CATALOG, catalogItem, search, itemFootprint, type CatalogItem } from '@/catalog'
 import { addEntity, removeEntity, updateEntity } from '@/editor/commands'
 import { store } from '@/editor/store'
-import { insideOutline } from '@/editor/geometry'
+import { bbox, dist, insideOutline, pointInPolygon } from '@/editor/geometry'
 import { floorWalls } from '@/editor/model'
 import { assertItem, itemLimits, newItem, normalizeRotation, placeItem, remember } from '@/editor/furniture'
 import type { Item } from '@/types'
 import type { Values } from '@/ai/a2ui/protocol'
-import { roomOptions } from './properties'
+import { wallChoices } from './openingPlacement'
 import { immediate, pronoun, type Focus } from './references'
 import { cardChoice, editPhrase, editTargets } from './furnitureLanguage'
 import { spaceLabels } from '../floor-planning/capabilities'
@@ -38,9 +39,64 @@ const variants = (def: CatalogItem) =>
     (def.variants ?? []).map((v) => ({ label: v.name, value: v.id }))
   )
 const optional = (field: Field) => ({ ...field, optional: true })
-const walls = () => floorWalls(store.data!, store.activeFloorId, store.settings)
+const rooms = () => store.data!.rooms.filter(here)
+function placementTargets(def?: CatalogItem) {
+  const active = rooms()
+  if (def && def.placement !== 'floor') return active
+  return [
+    ...active,
+    ...store.data!.zones.filter(here).map((z) => ({
+      ...z,
+      name: ZONE_KINDS[z.kind].label + ' zone'
+    }))
+  ]
+}
+export function mounts(room: Values[string]) {
+  if (!room) return []
+  const pieces = room === 'floor' ? [] : wallChoices(room)
+  return floorWalls(store.data!, store.activeFloorId, store.settings)
+    .filter((w) => room === 'floor' || w.hosts.some((h) => h.roomId === room))
+    .map((w, i) => {
+      const piece = pieces.find((p) => p.wall.key === w.key)
+      const owners = rooms()
+        .filter((r) => w.hosts.some((h) => h.roomId === r.id))
+        .map((r) => r.name)
+      return {
+        value: w.key,
+        label:
+          piece?.label ??
+          [
+            owners.join(' / ') || 'Free-standing',
+            w.kind + ' ' + (i + 1),
+            Number(dist(w.a, w.b).toFixed(3)) + ' m'
+          ].join(' · '),
+        line: [w.a, w.b]
+      }
+    })
+}
+const tokens = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+const terms = CATALOG.map((i) => new Set(tokens([i.name, i.id, i.category, ...i.tags].join(' '))))
+// Keep translated nouns as search terms. A catalog family can include an exact ID.
+const catalogAliases = new Map([
+  ['زرعة', 'plant'],
+  ['نبتة', 'plant'],
+  ['نبات', 'plant'],
+  ['نباتات', 'plant'],
+  ['شجرة', 'tree'],
+  ['كرسي', 'chair'],
+  ['سرير', 'bed'],
+  ['كنبة', 'sofa']
+])
 export function matches(q: string) {
-  return catalogItem(q) ? [catalogItem(q)!] : search(q)
+  const key = catalogAliases.get(q.trim())
+  if (key) return CATALOG.filter((_, i) => terms[i].has(key))
+  const direct = catalogItem(q) ? [catalogItem(q)!] : search(q)
+  // Prefer an exact family of catalog IDs over incidental category substrings.
+  const family = direct.filter((i) => i.id.startsWith(q.trim().toLowerCase() + '-'))
+  if (family.length > 1 && !direct.some((i) => i.name.toLowerCase() === q.trim().toLowerCase())) return family
+  const words = tokens(q)
+  if (direct.length || words.length < 2) return direct
+  return CATALOG.filter((_, i) => words.every((word) => terms[i].has(word)))
 }
 function description(item: Item) {
   const def = catalogItem(item.catalogId)!
@@ -96,31 +152,52 @@ export const addItem: DesignTool = {
   family: 'items',
   title: 'Place furniture',
   reconcile(next, previous, patch) {
+    if (next.room !== previous.room && !Object.hasOwn(patch, 'mount')) delete next.mount
+    if (
+      (previous.mount && previous.mount !== next.mount) ||
+      (previous.room && previous.room !== next.room && next.room !== 'floor')
+    ) {
+      for (const key of ['x', 'y']) if (!Object.hasOwn(patch, key)) delete next[key]
+    }
     if (next.asset === previous.asset) return
+    if (
+      next.asset &&
+      !Object.hasOwn(patch, 'room') &&
+      next.room !== 'floor' &&
+      !placementTargets(catalogItem(String(next.asset))).some((t) => t.id === next.room)
+    )
+      delete next.room
     const old = catalogItem(String(previous.asset)),
       def = catalogItem(String(next.asset))
     const { min, max } = itemLimits(def)
     if (!Object.hasOwn(patch, 'scale') && (!def || +next.scale < min || +next.scale > max)) delete next.scale
     if (!Object.hasOwn(patch, 'z') && old?.placement !== def?.placement) delete next.z
+    // A single card reply starts placement. Partial form submissions can still omit values.
+    if (!old && patch.asset && Object.keys(patch).length === 1) placementDefaults(next)
   },
   fields(v) {
     const def = catalogItem(String(v.asset))
     const fields = [query, cards(v)]
     const target = choice('room', 'Target', [
       { label: 'Active floor · no room constraint', value: 'floor' },
-      ...roomOptions()
+      ...placementTargets(def).map((r, i, all) => {
+        const duplicate = all.some((other) => other !== r && other.name.toLowerCase() === r.name.toLowerCase())
+        const label = duplicate ? r.name + ' · ' + (i + 1) + ' · at (' + bbox(r.polygon).min.join(', ') + ') m' : r.name
+        return { value: r.id, label }
+      })
     ])
     if (!def) return [...fields, optional(target), ...point.map(optional), optional(rotation)]
-    fields.push(target, ...point)
-    if (def.placement === 'wall')
+    fields.push(target)
+    if (def.placement === 'wall' && v.room)
       fields.push(
         choice(
           'mount',
-          'Wall · pick X/Y on the facing side',
-          walls().map((w) => ({ value: w.key, label: w.kind + ' ' + w.key + ' · ' + w.a + ' → ' + w.b }))
+          'Wall',
+          mounts(v.room).map(({ value, label }) => ({ value, label }))
         )
       )
-    else fields.push(rotation)
+    fields.push(...point)
+    if (def.placement !== 'wall') fields.push(rotation)
     if (def.variants?.length) fields.push(optional(variants(def)))
     fields.push(optional(scale(def)), optional(height(def)))
     return fields
@@ -144,13 +221,17 @@ export const addItem: DesignTool = {
     item.variant = typeof v.variant === 'string' ? v.variant : null
     assertItem(item)
     const polygon = itemFootprint(item)
-    const room = v.room === 'floor' ? undefined : requireTarget(store.data!.rooms, v.room)
+    const room = v.room === 'floor' ? undefined : requireTarget(placementTargets(def), v.room)
     if (room && !insideOutline(polygon, room.polygon))
-      throw Error('The footprint extends outside this room. Check the center and rotation.')
+      throw Error('The footprint extends outside this target. Check the center and rotation.')
     return {
       label: 'Add ' + def.name + (room ? ' · ' + room.name : '') + ' · ' + def.placement,
       polygon,
-      after: { ...description(item), room: room?.name, mount: v.mount ?? def.placement },
+      after: {
+        ...description(item),
+        room: room?.name,
+        mount: v.mount ? mounts(v.room).find((w) => w.value === v.mount)?.label : def.placement
+      },
       createdId: item.id,
       command: addEntity('items', item, 'Add ' + def.name),
       onSuccess: () => remember(def.id)
@@ -212,6 +293,15 @@ export const itemTools: DesignTool[] = [
         const next = { ...item, ...patch }
         if (verb !== 'remove') {
           assertItem(next)
+          if (def.placement === 'floor' && (verb === 'move' || verb === 'resize' || verb === 'rotate')) {
+            const origin = rooms().find((r) => insideOutline(itemFootprint(item), r.polygon))
+            if (
+              origin &&
+              pointInPolygon([next.x, next.y], origin.polygon) &&
+              !insideOutline(itemFootprint(next), origin.polygon)
+            )
+              throw Error('The footprint extends outside ' + origin.name + '. Check the center, size and rotation.')
+          }
           if (JSON.stringify(item) === JSON.stringify(next))
             throw new UnchangedItem('This item already has those values.')
         }
@@ -235,11 +325,11 @@ function placementReply(text: string, values: Values, focus?: Focus) {
       const room = focus?.ids.rooms
       return room ? { patch: { room } } : { answer: 'Choose an existing room on this floor.' }
     }
-    const rooms = store.data!.rooms.filter(here).filter((r) => r.name.toLowerCase() === name || r.id === name)
-    if (rooms.length === 1) return { patch: { room: rooms[0].id } }
+    const targets = namedRooms(name, catalogItem(String(values.asset)))
+    if (targets.length === 1) return { patch: { room: targets[0].id } }
     return {
-      answer: rooms.length
-        ? 'More than one room matches. Choose the target by ID.'
+      answer: targets.length
+        ? 'More than one room matches. Choose the target in the form.'
         : 'Choose an existing room on this floor.'
     }
   }
@@ -253,6 +343,68 @@ function placementReply(text: string, values: Values, focus?: Focus) {
   if (asset) return { patch: { asset } }
 }
 
+export function placementDefaults(v: Values) {
+  const def = catalogItem(String(v.asset))
+  if (def) {
+    const { min, max } = itemLimits(def)
+    v.scale ??= Math.max(min, Math.min(1, max))
+    v.z ??= 0
+    if (def.placement !== 'wall') v.rotation ??= 0
+  }
+  return v
+}
+
+function namedRooms(name: string, def?: CatalogItem) {
+  const label = name.toLowerCase()
+  return placementTargets(def).filter(
+    (r) =>
+      roomNameMatches(r.name, label) ||
+      r.id === name ||
+      ('props' in r && (r.kind === label || (r.kind === 'grass' && /^(garden|lawn)$/.test(label))))
+  )
+}
+
+// The model chooses an operation only. Resolve the original words against the live floor
+// and the same catalog that supplies the form, keeping room words out of asset search.
+export function placementContext(text: string, semantic = false): Values {
+  text = text.replace(/\s+/g, ' ')
+  const subject = semantic ? text.replace(/^.*?\b(?:add|place|put|get|install)\s+/i, '') : text
+  const [phrase, location] = subject
+    .trim()
+    .replace(/[.!?؟]$/, '')
+    .split(/\s+(?=at\s+(?:\(|x\s*=))/i, 2)
+  const [, description, name] = /^(.*?)(?:\s+(?:to|in|into|inside|for|في|فى)\s+(?:the\s+)?(.+))?$/i.exec(phrase)!
+  const patch: Values = location ? (position(location) ?? {}) : {}
+  if (name) {
+    const targets = namedRooms(name.trim())
+    if (targets.length === 1) patch.room = targets[0].id
+  }
+  let query = description.trim().replace(/^(?:another|two|three|[2-9])\s+/i, '')
+  if (semantic) {
+    const words = tokens(query).map((w) => (catalogAliases.has(w.slice(2)) && w.startsWith('ال') ? w.slice(2) : w))
+    const known = words.filter((word) => catalogAliases.has(word) || terms.some((set) => set.has(word)))
+    query = known.join(' ')
+  }
+  if (!query || /^(?:furniture|catalog|items?)$/i.test(query)) return patch
+  query = catalogSearch(query)
+  const items = matches(query)
+  if (items.length && query) {
+    patch.query = query
+    const exact = items.find((i) => i.name.toLowerCase() === query.toLowerCase() || i.id === query)
+    if (exact || items.length === 1) {
+      patch.asset = (exact ?? items[0]).id
+      placementDefaults(patch)
+    }
+  }
+  return patch
+}
+
+function catalogSearch(query: string) {
+  if (matches(query).length) return query
+  const singular = query.replace(/(ch|sh|x)es$/i, '$1').replace(/s$/i, '')
+  return singular && matches(singular).length ? singular : query
+}
+
 function itemRequest(text: string, focus?: Focus) {
   function candidatesFor(subject: string, assets: CatalogItem[]) {
     const prior = /^previous (.+)$/i.exec(subject)
@@ -262,6 +414,15 @@ function itemRequest(text: string, focus?: Focus) {
         list().filter((i) => i.id === id),
         prior[1],
         matches(prior[1])
+      )
+    }
+    const scoped = rooms().filter((r) => subject.toLowerCase().startsWith(r.name.toLowerCase() + ' '))
+    if (scoped.length === 1 && !list().some((i) => i.name?.toLowerCase() === subject.toLowerCase())) {
+      const name = subject.slice(scoped[0].name.length + 1)
+      return editTargets(
+        list().filter((i) => insideOutline(itemFootprint(i), scoped[0].polygon)),
+        name,
+        matches(name)
       )
     }
     return editTargets(list(), pronoun.test(subject) ? 'it' : subject, assets, immediate(focus, 'items'))
@@ -286,21 +447,27 @@ function itemRequest(text: string, focus?: Focus) {
     return { tool: itemTools.find((t) => t.id === edit.verb + '_item')!, patch }
   }
   const match =
-    /^(?:please |i (?:need|want) to |can you )?(add|place|show|find|search|browse|move|rotate|resize|rename|elevate|recolor|remove|delete) (?:me )?(?:a |an |the )?(.+?)[.!?]?$/i.exec(
+    /^(?:please |i (?:need|want) to |can you )?(add|place|put|show|find|search|browse|move|rotate|resize|rename|elevate|recolor|remove|delete) (?:me )?(?:a |an |the )?(.+?)[.!?]?$/i.exec(
       text
     )
   if (!match) return
   const verb = match[1].toLowerCase().replace('delete', 'remove')
-  const [subject, location] = match[2].trim().split(/\s+(?=at\s+(?:\(|x\s*=))/i, 2)
-  const generic = /^(?:furniture|catalog|items?)$/i.test(subject)
-  let query = generic ? '' : subject.replace(/^catalog (?:for )?/i, '')
-  if (query && !matches(query).length) {
-    const singular = query.replace(/(ch|sh|x)es$/i, '$1').replace(/s$/i, '')
-    if (singular && matches(singular).length) query = singular
+  const placing = ['add', 'place', 'put'].includes(verb)
+  const context = placing ? placementContext(match[2]) : undefined
+  if (context && !context.query) {
+    if (/^(?:furniture|catalog|items?)(?:$| (?:in|to|at|inside|into|for) )/i.test(match[2]))
+      return { tool: addItem, patch: context }
+    return
   }
+  const [subject] = match[2].trim().split(/\s+(?=at\s+(?:\(|x\s*=))/i, 2)
+  const generic = /^(?:furniture|catalog|items?)$/i.test(subject)
+  const query = context
+    ? String(context.query)
+    : generic
+      ? ''
+      : catalogSearch(subject.replace(/^catalog (?:for )?/i, ''))
   const exact = CATALOG.find((i) => i.name.toLowerCase() === query.toLowerCase() || i.id === query)
   const browsing = ['show', 'find', 'search', 'browse'].includes(verb)
-  const known = generic || matches(query).length > 0
   if (
     !browsing &&
     !exact &&
@@ -309,6 +476,8 @@ function itemRequest(text: string, focus?: Focus) {
       /^(?:room|zone|lawn|garden zone)$/i.test(query))
   )
     return
+  if (context) return { tool: addItem, patch: context }
+  const known = generic || matches(query).length > 0
   if (edits.includes(verb)) {
     const selected = candidatesFor(subject, matches(query))
     if (!known && !selected.length) return
@@ -318,13 +487,8 @@ function itemRequest(text: string, focus?: Focus) {
   }
   if (!known) return
   const patch: Values = {}
-  if (location && !browsing) {
-    const at = position(location)
-    if (at) Object.assign(patch, at)
-  }
   if (query) patch.query = query
-  if (exact && !browsing) patch.asset = exact.id
-  return { tool: browsing ? browse : addItem, patch }
+  return { tool: browse, patch }
 }
 
 export function position(text: string): Values | undefined {

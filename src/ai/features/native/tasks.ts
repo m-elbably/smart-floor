@@ -2,6 +2,7 @@ import { box, editSelection, routeSelection } from './selection'
 import { workspace, routeWorkspace } from './workspace'
 import { levels, routeLevels } from './levels'
 import { templates, groupTools, routeGroups } from './groups'
+import { openingReply } from './openingPlacement'
 import { construction, routeConstruction } from './construction'
 import { itemTools, routeFurniture } from './furniture'
 import { routeProperties, roomTools } from './properties'
@@ -96,7 +97,17 @@ function restore(entry?: Entry) {
     const c = profile(task, page)
     const surface = readSurface(c, JSON.stringify(create(c, task.operation, task.values)))
     if (surface)
-      return { row, task, tool, surface, page, confirm: c.submit, cancel: c.cancel, handle: channel(c, surface) }
+      return {
+        row,
+        task,
+        tool,
+        surface,
+        page,
+        pending: undefined as Values | undefined,
+        confirm: c.submit,
+        cancel: c.cancel,
+        handle: channel(c, surface)
+      }
   } catch {
     return
   }
@@ -123,6 +134,18 @@ export function progress(d: Draft, patch: Values): LocalPlan {
     const { tool, missing } = resolve(draft)
     if (tool.prefill && patch.target && Object.keys(patch).length === 1)
       return collect(draft, 'Check the current details and change the values you want to edit.')
+    if (missing.length && tool.feature === 'openings' && !tool.id.startsWith('remove_')) {
+      const first = missing[0].key
+      const question =
+        first === 'target'
+          ? 'Which opening would you like to change?'
+          : first === 'room'
+            ? 'Choose the target room or a free-standing wall.'
+            : first === 'host'
+              ? 'Choose a wall in the form or pick it on the plan.'
+              : 'Check the opening details before review.'
+      return collect(draft, question)
+    }
     const { width, length } = draft.values
     if (!missing.length) return tool.inspect ? answer(tool.inspect(draft.values)) : { state: 'review', draft }
     const area =
@@ -153,6 +176,48 @@ export function instruction(input: string) {
   return { replace: !!replace, text: (replace?.[1] ?? clean).replace(/\s+instead[.!]?$/i, '').trim() }
 }
 
+export function startNative(tool: DesignTool, patch: Values = {}, prompt?: string) {
+  const data = store.data
+  if (!data && !homeTools.has(tool.id)) return
+  const draft: Draft = {
+    project: data?.project.id ?? '',
+    floor: data ? store.activeFloorId : '',
+    revision: data?.project.updatedAt ?? 0,
+    ...(tool.feature === 'selection' ? { selection: [...store.selection] } : {}),
+    operation: tool.id,
+    values: {}
+  }
+  return prompt ? collect(draft, prompt) : progress(draft, patch)
+}
+
+// Only a compatible follow-up can carry unsent placement controls into the current turn.
+// Validate the live surface values again and never persist a handle or approval.
+export function pendingPlacementReply(input: string, row?: Entry) {
+  const state = native.value
+  if (!state?.pending || state.row.id !== row?.id || !current(state.task)) return
+  const request = instruction(input)
+  if (request.replace) return
+  const draft = { ...state.task, values: state.pending }
+  try {
+    resolve(draft)
+    if (draft.operation === 'place_item') {
+      const fields = resolveTool(draft.operation).fields(draft.values)
+      const choices = matchingChoices(fields, request.text)
+      if (choices.length === 1) return progress(draft, choices[0])
+      const reply = routeFurniture(request.text, { task: draft, row, focus: readFocus(row) })
+      if (reply?.kind === 'reply') return progress(draft, reply.patch)
+      if (reply?.kind === 'message' && reply.keep) return collect(draft, reply.answer)
+      const patch = parseFields(fields, draft.values, request.text)
+      return patch ? progress(draft, patch) : undefined
+    }
+    const reply = openingReply(draft.operation.endsWith('door') ? 'door' : 'window', draft.values, request.text)
+    if (reply?.kind === 'reply') return progress(draft, reply.patch)
+    if (reply?.kind === 'message') return collect(draft, reply.answer)
+  } catch {
+    return
+  }
+}
+
 export function localPlan(text: string, row?: Entry): LocalPlan | undefined {
   const request = instruction(text)
   text = request.text
@@ -171,6 +236,8 @@ export function localPlan(text: string, row?: Entry): LocalPlan | undefined {
     return collect(task, 'Specify the target, position or dimensions, or name the selection explicitly.')
   if (/\b(?:and then|then|and)\s+(?:add|place|delete|remove|create|move|change|rename|rotate|edit)\b/i.test(text))
     return task ? collect(task, 'Give one instruction at a time.') : answer('Give one instruction at a time.')
+  const followup = pendingPlacementReply(text, row)
+  if (followup) return followup
   const context = { task, row, focus: readFocus(row) }
   // Prefer an offered choice over a bare noun that could open another task.
   const fields = saved ? saved.tool.fields(saved.task.values) : []
@@ -197,16 +264,7 @@ export function localPlan(text: string, row?: Entry): LocalPlan | undefined {
         return task ? progress(task, intent.patch) : undefined
       case 'start': {
         const { tool, patch, prompt } = intent
-        if (!data && !homeTools.has(tool.id)) return
-        const draft: Draft = {
-          project: data?.project.id ?? '',
-          floor: data ? store.activeFloorId : '',
-          revision: data?.project.updatedAt ?? 0,
-          ...(tool.feature === 'selection' ? { selection: [...store.selection] } : {}),
-          operation: tool.id,
-          values: {}
-        }
-        return prompt ? collect(draft, prompt) : progress(draft, patch ?? {})
+        return startNative(tool, patch, prompt)
       }
     }
   }

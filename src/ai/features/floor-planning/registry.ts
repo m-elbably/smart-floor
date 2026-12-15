@@ -2,7 +2,7 @@ import { validName, validDescription } from '@/editor/names'
 import type { Proposal } from '@/ai/orchestration/orchestrator'
 import type { Call, ToolField, ToolDefinition } from '@/ai/providers/provider'
 import { activeFloor, createProject, openProject, store } from '@/editor/store'
-import { addRoom, uniqueName } from '@/editor/rooms'
+import { addRoom, prepareRoom } from '@/editor/rooms'
 import { ROOM_KINDS } from '@/editor/presets'
 import { area } from '@/editor/geometry'
 import { projectContext } from '@/ai/context/context'
@@ -127,10 +127,11 @@ export function prepare(call: Call): Proposal | { result: object; inspection: st
     throw new Error('Please specify both X and Y coordinates in metres.')
   const polygon = rectangle(x, y, width, length)
   if (store.data.rooms.some((r) => r.floorId === floor.id && overlaps(polygon, r.polygon))) throw new RoomOverlap()
+  const candidate = prepareRoom(polygon, { name, kind: type })
   const areaM2 = area(polygon)
   return {
-    room: { name: uniqueName(name), floorId: floor.id, polygon },
-    preview: `Add “${uniqueName(name)}” (${type}${type === 'outdoor' ? ' · wood floor, no walls or ceiling' : ''}) to ${store.data.project.name} / ${floor.name}\n${width} × ${length} m · ${areaM2} m²\nStart at (${x}, ${y}) m${args.x === undefined ? ' — default origin' : ''}, extending toward +X and +Y. Room creation can be undone.`,
+    room: { name: candidate.name, floorId: floor.id, polygon },
+    preview: `Add “${candidate.name}” (${type}${type === 'outdoor' ? ' · wood floor, no walls or ceiling' : ''}) to ${store.data.project.name} / ${floor.name}\n${width} × ${length} m · ${areaM2} m²\nStart at (${x}, ${y}) m${args.x === undefined ? ' — default origin' : ''}, extending toward +X and +Y. Room creation can be undone.`,
     apply() {
       const room = addRoom(polygon, { name, kind: type })
       return { roomId: room.id, name: room.name, floorId: floor.id, polygon: room.polygon, width, length, areaM2 }
@@ -140,11 +141,9 @@ export function prepare(call: Call): Proposal | { result: object; inspection: st
 
 import { discover, type Operation } from '@/ai/orchestration/discovery'
 
-export function selectTools(input: string, room: boolean) {
-  const home =
-    /^(?:please\s+)?(?:create|new|start|make|add|build)\b|\b(?:create|start|make|add) (?:a |the )?(?:new )?project\b/i.test(
-      input.trim()
-    )
+export function selectTools(room: boolean) {
+  // On Home the model chooses between inspection and proposing a project.
+  // Only workspace state and confirmed facts can make an operation eligible.
   const [inspect, create, add] = tools
   const workspace: Operation[] = [
     {
@@ -162,7 +161,7 @@ export function selectTools(input: string, room: boolean) {
       scope: 'home',
       effect: 'mutation',
       result: 'project and ground floor',
-      eligible: () => home && !store.data,
+      eligible: () => !store.data,
       prepare
     }
   ]
@@ -177,5 +176,5 @@ export function selectTools(input: string, room: boolean) {
       prepare
     }
   ]
-  return discover([workspace, rooms], (op) => op.effect !== 'read' || !!store.data || !home)
+  return discover([workspace, rooms], () => true)
 }
